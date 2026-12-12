@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import eu.wohlben.qits.deployments.deployments.control.EgressDeclarationParser.Route;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -219,10 +220,16 @@ class EgressDeclarationParserTest {
   }
 
   @Test
-  void anInjectionIsBearerANamedHeaderOrACookie() {
+  void anInjectionIsBearerANamedHeaderACookieOrBasic() {
     for (String bad :
         List.of(
             "basic",
+            "basic:",
+            "basic:user:pass",
+            "basic:a b",
+            "basic:a/b",
+            "basic:a@b",
+            "basic:" + "u".repeat(65),
             "header:",
             "header:X Api",
             "header:1x",
@@ -233,7 +240,10 @@ class EgressDeclarationParserTest {
             "cookie:a,b",
             "cookie:" + "c".repeat(65))) {
       String message = messageOf(route(HTTPS, "secret: S", "inject: " + bad, "methods: [GET]"));
-      assertTrue(message.contains("`bearer`, `header:<Header-Name>` or `cookie:<name>`"), message);
+      assertTrue(
+          message.contains(
+              "`bearer`, `header:<Header-Name>`, `cookie:<name>` or `basic:<username>`"),
+          message);
     }
   }
 
@@ -309,6 +319,162 @@ class EgressDeclarationParserTest {
                   route(HTTPS, "secret: X", "inject: bearer", "methods: [GET]"), SOURCE, slug),
           String.valueOf(slug));
     }
+  }
+
+  // --- qits-3837: basic injection and project wrapper for: application:<app> -------------------
+
+  @Test
+  void aBasicInjectionNamesAValidUsernameInApplicationAndProjectFiles() {
+    for (String user : List.of("x-access-token", "oauth2", "Bot_User.1-a", "a", "u".repeat(64))) {
+      Route appRoute =
+          parse(route(HTTPS, "secret: MIRROR", "inject: basic:" + user, "methods: [GET]")).get(0);
+      assertEquals("basic:" + user, appRoute.inject());
+      assertEquals("MIRROR", appRoute.secret());
+      assertNull(appRoute.forApplication());
+
+      Route projectRoute =
+          EgressDeclarationParser.parseProject(
+                  route(HTTPS, "secret: MIRROR", "inject: basic:" + user, "methods: [GET]"),
+                  SOURCE,
+                  "qits")
+              .get(0);
+      assertEquals("basic:" + user, projectRoute.inject());
+      assertEquals("PROJECT_QITS_MIRROR", projectRoute.secret());
+      assertNull(projectRoute.forApplication());
+    }
+  }
+
+  @Test
+  void aProjectWrapperRefusesInvalidBasicUsernames() {
+    for (String bad : List.of("basic", "basic:", "basic:user:pass", "basic:a b", "basic:" + "u".repeat(65))) {
+      SpecException thrown =
+          assertThrows(
+              SpecException.class,
+              () ->
+                  EgressDeclarationParser.parseProject(
+                      route(HTTPS, "secret: MIRROR", "inject: " + bad, "methods: [GET]"),
+                      SOURCE,
+                      "qits"));
+      assertTrue(thrown.getMessage().contains("`basic:<username>`"), thrown.getMessage());
+    }
+  }
+
+  @Test
+  void aProjectWrapperMayScopeARouteToAnApplication() {
+    String yaml =
+        """
+        version: 1
+        routes:
+          - name: github-mirror
+            target: https://github.com/org/repo.git
+            secret: GITHUB_MIRROR
+            inject: basic:x-access-token
+            methods: [GET, POST]
+            for: application:qits-githost-goservice
+          - name: github
+            target: https://api.github.com
+            secret: GITHUB_READ
+            inject: bearer
+            methods: [GET]
+        """;
+    List<Route> routes = EgressDeclarationParser.parseProject(yaml, SOURCE, "qits");
+    assertEquals(2, routes.size());
+    assertEquals(
+        new Route(
+            "github-mirror",
+            "https://github.com/org/repo.git",
+            "PROJECT_QITS_GITHUB_MIRROR",
+            "basic:x-access-token",
+            List.of("GET", "POST"),
+            "qits-githost-goservice"),
+        routes.get(0));
+    assertNull(routes.get(1).forApplication());
+  }
+
+  @Test
+  void aProjectWrapperRefusesMalformedForValuesAndDuplicateNames() {
+    for (String bad :
+        List.of(
+            "",
+            "application:",
+            "project:abc",
+            "qits-githost-goservice",
+            "application:Upper",
+            "application:1app",
+            "application:a_b",
+            "application:-a",
+            "application:" + "a".repeat(64))) {
+      String line = bad.isEmpty() ? "for:" : "for: " + bad;
+      SpecException thrown =
+          assertThrows(
+              SpecException.class,
+              () ->
+                  EgressDeclarationParser.parseProject(
+                      route(HTTPS, "secret: S", "inject: bearer", "methods: [GET]", line),
+                      SOURCE,
+                      "qits"),
+              "for: " + bad);
+      assertTrue(thrown.getMessage().contains("`for` must be `application:<app>`"), thrown.getMessage());
+    }
+
+    String duplicateName =
+        """
+        version: 1
+        routes:
+          - name: mirror
+            target: https://github.com/a
+            secret: S
+            inject: bearer
+            methods: [GET]
+          - name: mirror
+            target: https://github.com/b
+            secret: S
+            inject: bearer
+            methods: [GET]
+            for: application:qits-githost-goservice
+        """;
+    SpecException dup =
+        assertThrows(
+            SpecException.class,
+            () -> EgressDeclarationParser.parseProject(duplicateName, SOURCE, "qits"));
+    assertTrue(dup.getMessage().contains("earlier route"), dup.getMessage());
+  }
+
+  @Test
+  void anApplicationsFileRefusesFor() {
+    String withApp =
+        messageOf(
+            route(
+                HTTPS,
+                "secret: S",
+                "inject: bearer",
+                "methods: [GET]",
+                "for: application:qits-githost-goservice"));
+    assertTrue(withApp.contains("`for` is only allowed in a project wrapper"), withApp);
+
+    String empty = messageOf(route(HTTPS, "secret: S", "inject: bearer", "methods: [GET]", "for:"));
+    assertTrue(empty.contains("`for` is only allowed in a project wrapper"), empty);
+  }
+
+  @Test
+  void routeJsonOmitsForApplicationWhenNullAndReadsLegacyFiveFieldJson() throws Exception {
+    ObjectMapper json = new ObjectMapper();
+    Route ordinary = new Route("hetzner", "https://api.hetzner.cloud", "HETZNER_DNS", "bearer", List.of("GET"));
+    String written = json.writeValueAsString(ordinary);
+    assertTrue(!written.contains("forApplication"), written);
+    assertEquals(ordinary, json.readValue(written, Route.class));
+
+    Route scoped =
+        new Route(
+            "mirror",
+            "https://github.com/org/repo.git",
+            "PROJECT_QITS_MIRROR",
+            "basic:x-access-token",
+            List.of("GET", "POST"),
+            "qits-githost-goservice");
+    String scopedJson = json.writeValueAsString(scoped);
+    assertTrue(scopedJson.contains("\"forApplication\":\"qits-githost-goservice\""), scopedJson);
+    assertEquals(scoped, json.readValue(scopedJson, Route.class));
   }
 
   // --- methods ---------------------------------------------------------------------------------

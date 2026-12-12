@@ -29,7 +29,8 @@ public record EgressGrantTableDto(long version, List<Route> routes, List<Refused
    *
    * @param principal who it is granted to: {@code application:<app>} or {@code
    *     project:<projectId>} (qits-2659)
-   * @param application the application, for an application route; null for a project route
+   * @param application the application, for an application route (or a project wrapper route
+   *     carrying {@code for: application:<app>}); null for an ordinary project route
    * @param environment the name of the tier the deployment runs in; null for a project route
    * @param deployedVersion the released version whose file granted it; for a project route the
    *     wrapper's {@code main} commit, 12 characters
@@ -38,8 +39,8 @@ public record EgressGrantTableDto(long version, List<Route> routes, List<Refused
    * @param secret the settings key whose value the gateway injects ({@code
    *     QITS_EGRESS_SECRET_<secret>}); a project route's is resolved, {@code PROJECT_<SLUG>_<name>};
    *     null for a platform target
-   * @param inject {@code bearer}, {@code header:<Header-Name>} or {@code cookie:<name>}; null for a
-   *     platform target
+   * @param inject {@code bearer}, {@code header:<Header-Name>}, {@code cookie:<name>} or {@code
+   *     basic:<username>}; null for a platform target
    * @param methods sorted
    */
   public record Route(
