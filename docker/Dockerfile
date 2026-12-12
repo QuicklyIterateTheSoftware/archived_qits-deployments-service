@@ -160,7 +160,8 @@ RUN --mount=type=secret,id=qits-client-id \
       -Daether.syncContext.named.nameMapper=file-gav \
       -Daether.syncContext.named.basedir.locksDir=/root/.m2/repository/cached/.locks \
       -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL" \
-      -Dquarkus.native.native-image-xmx=4g \
+      -Dquarkus.native.native-image-xmx=5g \
+      -Dquarkus.native.additional-build-args-append=-J-XX:ActiveProcessorCount=4 \
       org.cyclonedx:cyclonedx-maven-plugin:2.9.1:makeBom \
       -DoutputFormat=json -DoutputName=sbom -DschemaVersion=1.6 \
       -Dcyclonedx.skipNotDeployed=false
