@@ -2076,6 +2076,13 @@ README's *Project grants* has the rule. Seven things about it, each easy to undo
   `PROJECT_<SLUG>_<NAME>`), so the table and qits-egress never need the slug; `parse` (an
   application's file) refuses a `PROJECT_` secret. A project file takes no `platform:` target.
 - **`cookie:<name>`** is the third inject kind, the name an RFC 6265 token of at most 64 characters.
+- **`basic:<username>` and wrapper `for: application:<app>`** (qits-3837): `basic:<username>`
+  (`[A-Za-z0-9._-]{1,64}`) is accepted in both application and project files. `for: application:<app>`
+  (`<app>` matching `[a-z][a-z0-9-]{0,62}`) is optional in a project wrapper's `egress.yml` and
+  refused in an application's file; `EgressGrantTables` emits it under
+  `principal: "application:<app>"`, `application: "<app>"`, `environment: null`, and
+  `name: "project-<projectId>-<name>"` with the resolved `PROJECT_<SLUG>_<SECRET>`. `Route.forApplication`
+  carries `@JsonInclude(NON_NULL)` so stored application route JSON is byte-unchanged.
 - **Tests clear the project grants**: `FakeProjectDirectory` (the tenth fake) answers no projects
   unscripted, and a test that scripts one resets it and calls `ProjectEgressGrants.refresh()` after,
   as `PdProjectEgressGrantsTest` and `ProviderStates.cleanUp` do — the grants are shared by every

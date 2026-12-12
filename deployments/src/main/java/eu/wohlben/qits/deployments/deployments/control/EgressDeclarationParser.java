@@ -1,5 +1,6 @@
 package eu.wohlben.qits.deployments.deployments.control;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
@@ -21,8 +22,9 @@ import java.util.regex.Pattern;
  *   - name: hetzner                       # [a-z][a-z0-9-]{0,62}; the first path segment at the gateway
  *     target: https://api.hetzner.cloud   # https://&lt;host&gt;[:port][/base path], or platform:&lt;host label&gt;
  *     secret: HETZNER_DNS                 # [A-Z][A-Z0-9_]{0,63}; omitted for a platform target
- *     inject: bearer                      # bearer | header:&lt;Header-Name&gt; | cookie:&lt;name&gt;; omitted for a platform target
+ *     inject: bearer                      # bearer | header:&lt;Header-Name&gt; | cookie:&lt;name&gt; | basic:&lt;username&gt;; omitted for a platform target
  *     methods: [GET, POST, PUT, DELETE]   # HTTP methods; CONNECT allowed too
+ *     for: application:qits-githost       # optional, project wrapper only: grant to this application
  * </pre>
  *
  * <p><b>A line reader, like {@link DeploymentSpecParser}</b>, and for its reason: the platform
@@ -47,9 +49,13 @@ import java.util.regex.Pattern;
  *       the token-exchange bearer. An {@code https://} route needs both.
  *   <li>{@code methods} is a non-empty list of upper-case HTTP methods out of {@link #METHODS}, none
  *       twice; it is answered sorted.
- *   <li>{@code inject} is {@code bearer}, {@code header:<Header-Name>} or {@code cookie:<name>}
+ *   <li>{@code inject} is {@code bearer}, {@code header:<Header-Name>}, {@code cookie:<name>}
  *       (qits-2659: sends {@code Cookie: <name>=<secret>}, the name an RFC 6265 token of at most 64
- *       characters).
+ *       characters) or {@code basic:<username>} (qits-3837: sends {@code Authorization: Basic
+ *       base64(<username>:<secret>)}, the username {@code [A-Za-z0-9._-]{1,64}}).
+ *   <li>{@code for} (qits-3837) is optional in a project's wrapper file and refused in an
+ *       application's file: {@code application:<app>} grants the route to that application's
+ *       principal instead of {@code project:<projectId>}.
  * </ul>
  *
  * <p><b>Two owners, one grammar</b> (qits-2659). An APPLICATION's file ({@link #parse}) may not
@@ -84,6 +90,18 @@ public final class EgressDeclarationParser {
   /** The prefix of a cookie injection, {@code cookie:<name>}: {@code Cookie: <name>=<secret>}. */
   public static final String COOKIE_PREFIX = "cookie:";
 
+  /**
+   * The prefix of a Basic-auth injection, {@code basic:<username>}: {@code Authorization: Basic
+   * base64(<username>:<secret>)} (qits-3837).
+   */
+  public static final String BASIC_PREFIX = "basic:";
+
+  /**
+   * The prefix of an application-scoped project route, {@code for: application:<app>} (qits-3837),
+   * accepted only in a project wrapper's {@code egress.yml}.
+   */
+  public static final String APPLICATION_PREFIX = "application:";
+
   /** The secret namespace of the projects' routes; an application's file may not name it. */
   public static final String PROJECT_SECRET_PREFIX = "PROJECT_";
 
@@ -93,25 +111,37 @@ public final class EgressDeclarationParser {
   private static final Pattern HOST_LABEL = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?");
   /** An RFC 6265 cookie name: an RFC 7230 token, at most 64 characters. */
   private static final Pattern COOKIE = Pattern.compile("[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}");
+  private static final Pattern BASIC_USER = Pattern.compile("[A-Za-z0-9._-]{1,64}");
   private static final Pattern PROJECT_SLUG = Pattern.compile("[a-z0-9][a-z0-9-]{0,62}");
 
   private static final Set<String> TOP_KEYS = Set.of("version", "routes");
   private static final Set<String> ROUTE_KEYS =
-      new LinkedHashSet<>(List.of("name", "target", "secret", "inject", "methods"));
+      new LinkedHashSet<>(List.of("name", "target", "secret", "inject", "methods", "for"));
 
   /**
    * One route as the file grants it.
    *
    * @param secret the settings key whose VALUE the gateway injects; null for a platform target
-   * @param inject {@code bearer}, {@code header:<Header-Name>} or {@code cookie:<name>}; null for
-   *     a platform target
+   * @param inject {@code bearer}, {@code header:<Header-Name>}, {@code cookie:<name>} or {@code
+   *     basic:<username>}; null for a platform target
    * @param methods sorted, never empty
+   * @param forApplication the application name a project wrapper's {@code for: application:<app>}
+   *     grants this route to; null for an application's own route or an ordinary project route
    */
   public record Route(
-      String name, String target, String secret, String inject, List<String> methods) {
+      String name,
+      String target,
+      String secret,
+      String inject,
+      List<String> methods,
+      @JsonInclude(JsonInclude.Include.NON_NULL) String forApplication) {
 
     public Route {
       methods = methods == null ? List.of() : List.copyOf(methods);
+    }
+
+    public Route(String name, String target, String secret, String inject, List<String> methods) {
+      this(name, target, secret, inject, methods, null);
     }
   }
 
@@ -280,6 +310,7 @@ public final class EgressDeclarationParser {
     String target;
     String secret;
     String inject;
+    String forTarget;
     List<String> methods;
     boolean methodsBlock;
     int methodsLine;
@@ -309,6 +340,7 @@ public final class EgressDeclarationParser {
         case "target" -> target = value;
         case "secret" -> secret = value;
         case "inject" -> inject = value;
+        case "for" -> forTarget = value;
         case "methods" -> {
           methodsLine = lineNumber;
           if (value.isEmpty()) {
@@ -368,6 +400,24 @@ public final class EgressDeclarationParser {
       if (methods == null || methods.isEmpty()) {
         throw new SpecException(where + " grants no `methods` — list at least one");
       }
+      String forApplication = null;
+      if (forTarget != null) {
+        if (projectSlug == null) {
+          throw new SpecException(
+              where
+                  + ": `for` is only allowed in a project wrapper's egress.yml — an application's"
+                  + " file grants routes only to itself");
+        }
+        if (!forTarget.startsWith(APPLICATION_PREFIX)
+            || !NAME.matcher(forTarget.substring(APPLICATION_PREFIX.length())).matches()) {
+          throw new SpecException(
+              where
+                  + ": `for` must be `application:<app>` where <app> matches [a-z][a-z0-9-]{0,62},"
+                  + " got: "
+                  + (forTarget.isEmpty() ? "nothing" : forTarget));
+        }
+        forApplication = forTarget.substring(APPLICATION_PREFIX.length());
+      }
       if (target.startsWith(PLATFORM_PREFIX)) {
         if (projectSlug != null) {
           throw new SpecException(
@@ -400,10 +450,13 @@ public final class EgressDeclarationParser {
             && !(inject.startsWith(HEADER_PREFIX)
                 && HEADER.matcher(inject.substring(HEADER_PREFIX.length())).matches())
             && !(inject.startsWith(COOKIE_PREFIX)
-                && COOKIE.matcher(inject.substring(COOKIE_PREFIX.length())).matches())) {
+                && COOKIE.matcher(inject.substring(COOKIE_PREFIX.length())).matches())
+            && !(inject.startsWith(BASIC_PREFIX)
+                && BASIC_USER.matcher(inject.substring(BASIC_PREFIX.length())).matches())) {
           throw new SpecException(
               where
-                  + ": `inject` is `bearer`, `header:<Header-Name>` or `cookie:<name>`, got: "
+                  + ": `inject` is `bearer`, `header:<Header-Name>`, `cookie:<name>` or"
+                  + " `basic:<username>`, got: "
                   + inject);
         }
         if (projectSlug == null && secret.startsWith(PROJECT_SECRET_PREFIX)) {
@@ -417,7 +470,8 @@ public final class EgressDeclarationParser {
       }
       String granted =
           projectSlug == null || secret == null ? secret : projectSecret(projectSlug, secret);
-      return new Route(name, target, granted, inject, List.copyOf(new TreeSet<>(methods)));
+      return new Route(
+          name, target, granted, inject, List.copyOf(new TreeSet<>(methods)), forApplication);
     }
   }
 

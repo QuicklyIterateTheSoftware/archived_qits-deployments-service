@@ -837,13 +837,17 @@ routes:
   - name: hetzner                       # [a-z][a-z0-9-]{0,62}; the first path segment at the gateway
     target: https://api.hetzner.cloud   # https://<host>[:port][/base path], or platform:<host label>
     secret: HETZNER_DNS                 # [A-Z][A-Z0-9_]{0,63}; omitted for a platform target
-    inject: bearer                      # bearer | header:<Header-Name> | cookie:<name>; omitted for a platform target
+    inject: bearer                      # bearer | header:<Header-Name> | cookie:<name> | basic:<username>; omitted for a platform target
     methods: [GET, POST, PUT, DELETE]   # GET HEAD POST PUT PATCH DELETE OPTIONS CONNECT
+    for: application:qits-githost-goservice   # optional, project wrapper only: grant to this application
 ```
 
 `inject: cookie:<name>` (qits-2659) sends `Cookie: <name>=<secret>`; the name is an RFC 6265 token,
-`[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}`. An application's `secret:` may not start with `PROJECT_` — that
-namespace is the projects' (below), and is refused in the parser.
+`[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}`. `inject: basic:<username>` (qits-3837) sends
+`Authorization: Basic base64(<username>:<secret>)`; the username matches `[A-Za-z0-9._-]{1,64}`. An
+application's `secret:` may not start with `PROJECT_` — that namespace is the projects' (below), and
+is refused in the parser. An application's file also refuses `for:` (an application grants routes
+only to itself).
 
 It is read at the released tag, beside the spec, for the release's MAIN application, and for each
 variant from **its own `.config/qits/egress.<variant>.yml`** (qits-2784): a variant's principal is
@@ -895,9 +899,12 @@ most every `qits.deployments.egress.project-poll` (`QITS_PLATFORM_DEPLOYMENTS_EG
 2. the blob, through the git host client the spec is read by:
    `GET <git-host>/git/<projectId>/<wrapperName>/blob/refs%2Fheads%2Fmain/.config/qits/egress.yml`.
 
-A 404 (or no wrapper) is no routes. A project route joins the table as `principal:
+A 404 (or no wrapper) is no routes. An ordinary project route joins the table as `principal:
 "project:<projectId>"`, `application: null`, `environment: null`, `deployedVersion`: the wrapper's
-`main` commit, 12 characters. A file the parser refuses is listed under `refused` with its principal
+`main` commit, 12 characters. A project route carrying **`for: application:<app>`** (qits-3837, where
+`<app>` matches `[a-z][a-z0-9-]{0,62}`) is granted to that application instead: `principal:
+"application:<app>"`, `application: "<app>"`, `environment: null`, `name:
+"project-<projectId>-<name>"`, keeping the project-namespaced secret (`PROJECT_<SLUG>_<NAME>`). A file the parser refuses is listed under `refused` with its principal
 and keeps only that project's routes out. A project file takes no `platform:` target. A read that does
 not answer keeps what the project granted at the last read — an outage never revokes a grant — and
 until the project listing has answered once in a process, the table is not pushed. The grants are

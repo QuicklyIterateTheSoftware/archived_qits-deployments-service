@@ -43,10 +43,13 @@ import org.jboss.logging.Logger;
  *       (qits-2784), so it joins exactly like a main application's.
  *   <li><b>A refused declaration grants nothing and is listed</b> under {@code refused}, once per
  *       (application, version) however many tiers run it.
- *   <li><b>The projects' routes join them</b> (qits-2659): what {@link ProjectEgressGrants} last
- *       read from each project's wrapper, as {@code principal: "project:<projectId>"} with no
- *       application and no environment, at the wrapper's {@code main} commit. A refused project
- *       file is listed under {@code refused} with its principal.
+ *   <li><b>The projects' routes join them</b> (qits-2659, qits-3837): what {@link
+ *       ProjectEgressGrants} last read from each project's wrapper, at the wrapper's {@code main}
+ *       commit. An ordinary route is granted as {@code principal: "project:<projectId>"} with no
+ *       application and no environment; a route carrying {@code for: application:<app>} is granted
+ *       to {@code principal: "application:<app>"} with {@code application: "<app>"}, no
+ *       environment, and {@code name: "project-<projectId>-<name>"}. A refused project file is
+ *       listed under {@code refused} with its project principal.
  *   <li><b>Every route and refusal names its principal</b>: {@code application:<app>} or {@code
  *       project:<projectId>}. Routes sort by environment (none first), principal and name.
  * </ul>
@@ -234,17 +237,31 @@ public class EgressGrantTables {
         continue;
       }
       for (EgressDeclarationParser.Route route : project.routes()) {
-        routes.add(
-            new EgressGrantTableDto.Route(
-                principal,
-                null,
-                null,
-                project.deployedVersion(),
-                route.name(),
-                route.target(),
-                route.secret(),
-                route.inject(),
-                route.methods()));
+        if (route.forApplication() != null) {
+          routes.add(
+              new EgressGrantTableDto.Route(
+                  EgressGrantTableDto.applicationPrincipal(route.forApplication()),
+                  route.forApplication(),
+                  null,
+                  project.deployedVersion(),
+                  "project-" + project.projectId() + "-" + route.name(),
+                  route.target(),
+                  route.secret(),
+                  route.inject(),
+                  route.methods()));
+        } else {
+          routes.add(
+              new EgressGrantTableDto.Route(
+                  principal,
+                  null,
+                  null,
+                  project.deployedVersion(),
+                  route.name(),
+                  route.target(),
+                  route.secret(),
+                  route.inject(),
+                  route.methods()));
+        }
       }
     }
     Comparator<String> nullsFirst = Comparator.nullsFirst(Comparator.<String>naturalOrder());

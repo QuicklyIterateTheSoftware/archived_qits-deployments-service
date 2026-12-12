@@ -208,6 +208,48 @@ class PdProjectEgressGrantsTest {
   }
 
   @Test
+  void aWrapperForRouteGrantsTheNamedApplicationWithPrefixedNameAndBasicInject() {
+    String yaml =
+        """
+        version: 1
+        routes:
+          - name: github-mirror
+            target: https://github.com/org/repo.git
+            secret: GITHUB_MIRROR
+            inject: basic:x-access-token
+            methods: [POST, GET]
+            for: application:qits-githost-goservice
+          - name: github
+            target: https://api.github.com
+            secret: GITHUB_READ
+            inject: bearer
+            methods: [GET]
+        """;
+    directory.project(PROJECT, "qits", WRAPPER_ID, WRAPPER);
+    specs.scriptText(WRAPPER, SpecSource.EGRESS_PATH, yaml);
+    projects.refresh();
+
+    JsonPath table = read();
+    assertEquals(2, table.getList("routes").size(), table.prettify());
+    Map<String, Object> mirror = new HashMap<>();
+    mirror.put("principal", "application:qits-githost-goservice");
+    mirror.put("application", "qits-githost-goservice");
+    mirror.put("environment", null);
+    mirror.put("deployedVersion", FakeSpecSource.RESOLVED_COMMIT.substring(0, 12));
+    mirror.put("name", "project-" + PROJECT + "-github-mirror");
+    mirror.put("target", "https://github.com/org/repo.git");
+    mirror.put("secret", "PROJECT_QITS_GITHUB_MIRROR");
+    mirror.put("inject", "basic:x-access-token");
+    mirror.put("methods", List.of("GET", "POST"));
+    assertEquals(mirror, table.getMap("routes[0]"));
+    assertEquals("project:" + PROJECT, table.getString("routes[1].principal"));
+    assertEquals(null, table.getString("routes[1].application"));
+    assertEquals("github", table.getString("routes[1].name"));
+    assertEquals("PROJECT_QITS_GITHUB_READ", table.getString("routes[1].secret"));
+    assertEquals(List.of(), table.getList("refused"));
+  }
+
+  @Test
   void theReconcileReadsTheProjectsAndPushesTheirRoutes() {
     directory.project(PROJECT, "qits", WRAPPER_ID, WRAPPER);
     specs.scriptText(WRAPPER, SpecSource.EGRESS_PATH, GRANTS);
