@@ -11,16 +11,18 @@ import java.util.Set;
 import org.jboss.logging.Logger;
 
 /**
- * The second bus door: qits-projects' {@code RepositoryRenamed}, consumed durably, applied to the
- * one column in this schema that stores a repository's public NAME.
+ * The second bus door: {@code RepositoryRenamed}, consumed durably, applied to the one column in
+ * this schema that stores a repository's public NAME.
  *
  * <h2>What it is for, measured 2026-09-07</h2>
  *
- * <p>qits-projects renames a repository with {@code PATCH /projects/api/repositories/{repoId}} and
- * announces it. Nothing moves on the git host — the bare is keyed by the opaque storage id — so the
- * blob is served at {@code /git/<projectId>/<newName>} the moment that row commits, and at the old
- * name never again. <b>Two live renames happened on this platform today</b>, which is what turned
- * this from a prediction into a defect.
+ * <p>qits-githost renames a repository with {@code PATCH /githost/api/repositories/{repoId}} and
+ * announces it, with the payload qits-projects published while that door was its (the qits-projects
+ * route is gone, qits-3841); archiving and unarchiving a repository announce it too. Nothing moves
+ * on the git host — the bare is keyed by the opaque storage id — so the blob is served at {@code
+ * /git/<projectId>/<newName>} the moment that row commits, and at the old name never again. <b>Two
+ * live renames happened on this platform today</b>, which is what turned this from a prediction
+ * into a defect.
  *
  * <p>The defect is one column. {@code pd_owed_release} (V10) durably stores {@code repo_id}, {@code
  * project_id} and {@code repo_name}, and {@code OwedReleaseSweep} rebuilds the <em>whole</em>
@@ -92,16 +94,16 @@ public class PdRepositoryRenamedSubscriber implements QitsDurableEventListener {
   private static final Logger LOG = Logger.getLogger(PdRepositoryRenamedSubscriber.class);
 
   /**
-   * The event name qits-projects publishes under — {@code RepositoryRenamed}'s simple class name,
-   * which is what {@code QitsEvent.signature()} derives and what qits-events stores in the row's
-   * {@code name} column.
+   * The event name qits-githost publishes under, as qits-projects did before it — the simple class
+   * name of qits-projects' former {@code RepositoryRenamed} record, which is what qits-events stores
+   * in the row's {@code name} column.
    *
    * <p>A string rather than a class, because this component has <b>no compile-time dependency on
    * another context</b> and does not grow one for an event: the payload is five strings on a wire,
-   * and the record itself lives in qits-projects' own {@code service/…/bus/} rather than in any
-   * published vocabulary jar. The cost is that a rename over there is silent here — the cost every
-   * cross-repo contract in this component already carries, and the one {@code
-   * PdSoftwareReleaseSubscriber} states for {@code SoftwareRelease}.
+   * and qits-githost writes it itself rather than taking it from any published vocabulary jar. The
+   * cost is that a rename over there is silent here — the cost every cross-repo contract in this
+   * component already carries, and the one {@code PdSoftwareReleaseSubscriber} states for {@code
+   * SoftwareRelease}.
    */
   static final String SIGNATURE = "RepositoryRenamed";
 
@@ -120,13 +122,13 @@ public class PdRepositoryRenamedSubscriber implements QitsDurableEventListener {
   static final String CONSUMER_ID = "pd-repository-rename";
 
   /**
-   * The rename, as qits-projects publishes it.
+   * The rename, as qits-githost publishes it.
    *
    * <p><b>Five fields and no identity.</b> {@code RepositoryRenamed} implements {@code QitsEvent},
    * so its {@code eventId} and {@code occurredAt} are components the library's mix-in keeps OUT of
    * the canonical payload — identity travels in the envelope, and {@code renamedAt} is the
    * timestamp the payload actually carries. Unknown fields are ignored by the library's mapper,
-   * which is what lets qits-projects add another without a release here.
+   * which is what lets the publisher add another without a release here.
    *
    * <p>{@code oldName} is bound for the LOG alone — nothing is looked up by it, because the row is
    * keyed by the storage id, which is the one coordinate a rename does not change.
@@ -162,8 +164,8 @@ public class PdRepositoryRenamedSubscriber implements QitsDurableEventListener {
    *       nothing, and the only recovery would be the hand-edit of a durable row.
    *   <li><b>{@link #signatures()} bounds the replay.</b> Catch-up queries the log WITH the name
    *       filter rather than paging the whole log, so what is replayed is the handful of {@code
-   *       RepositoryRenamed} frames qits-projects has ever published — an event that exists because
-   *       a person deliberately renamed something.
+   *       RepositoryRenamed} frames qits-projects and qits-githost have ever published — an event
+   *       that exists because a person deliberately renamed something.
    *   <li><b>The write converges.</b> It is an UPDATE keyed by repository id with no read-then-write
    *       in it, so replaying A→B and then B→C in log order lands on C, which is where the
    *       repository actually is. Out-of-order delivery is the one thing a projection like this does

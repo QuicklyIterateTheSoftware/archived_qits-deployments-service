@@ -67,8 +67,9 @@ import java.util.Map;
  *   <li>{@link #CERTIFICATES} — {@code HttpPublicCertificateSource}'s read of the public
  *       certificate a {@code tls: wildcard} deployment is handed (qits-3258);
  *   <li>{@link #PROJECTS} — {@code HttpProjectDirectory}'s read of the projects, for the projects'
- *       egress grants (qits-2659), and {@code HttpHoldIssueDesk}'s release request read and issue
- *       writes (qits-2803).
+ *       egress grants (qits-2659), and {@code HttpHoldIssueDesk}'s issue writes (qits-2803);
+ *   <li>{@link #RELEASE} — {@code HttpHoldIssueDesk}'s read of a held release request (qits-2803),
+ *       from qits-release since qits-projects stopped answering it (qits-3841).
  * </ul>
  *
  * <p>The bus library qits-eventstream owns its catch-up and publish pact, so no events row is here.
@@ -771,33 +772,6 @@ public final class Contracts {
                   assertNotNull(project.slug(), "slug");
                 }
               }),
-          // Who held the released request, why (qits-2806), and the first work item it carries.
-          Check.of(
-              HttpHoldIssueDesk.class,
-              "releaseRequest",
-              holdIssueRow(A_RELEASED_REQUEST_HELD_FOR_A_TICKET, "getReleaseRequest")
-                  .consumes(
-                      "request.deployHoldBy",
-                      "request.deployHoldReason",
-                      "request.items[].workItem.qualifiedId")
-                  .anyLength("request.items"),
-              (url, recorded) -> {
-                HoldIssueDesk.Held held =
-                    ProjectDirectories.holdIssuesAt(url + "/projects/api")
-                        .releaseRequest(
-                            recorded.params().get("repositoryId"),
-                            recorded.params().get("requestQualifiedId"))
-                        .orElseThrow(() -> new AssertionError("the request is read"));
-                assertNotNull(held.holder(), "deployHoldBy");
-                assertEquals(
-                    PROJECTS_MASTERS
-                        .json(A_RELEASED_REQUEST_HELD_FOR_A_TICKET, "getReleaseRequest")
-                        .path("request")
-                        .path("deployHoldReason")
-                        .asText(),
-                    held.reason());
-                assertEquals(recorded.params().get("qualifiedId"), held.workItem());
-              }),
           // The issue, filed as qits:system and related to that work item.
           Check.of(
               HttpHoldIssueDesk.class,
@@ -807,7 +781,7 @@ public final class Contracts {
               (url, recorded) -> {
                 JsonNode body = recorded.body();
                 String issue =
-                    ProjectDirectories.holdIssuesAt(url + "/projects/api")
+                    ProjectDirectories.holdIssuesAt(url + "/projects/api", null)
                         .open(
                             recorded.params().get("projectId"),
                             body.path("title").asText(),
@@ -821,13 +795,69 @@ public final class Contracts {
               "resolve",
               holdIssueRow(A_PROJECT_WITH_AN_OPEN_ISSUE, "setWorkStatus").consumes("status"),
               (url, recorded) ->
-                  ProjectDirectories.holdIssuesAt(url + "/projects/api")
+                  ProjectDirectories.holdIssuesAt(url + "/projects/api", null)
                       .resolve(
                           recorded.params().get("qualifiedId"),
                           recorded.body().path("reason").asText())));
 
+  // --- qits-release ----------------------------------------------------------------------------
+
+  static final GoldenMasters RELEASE_MASTERS = GoldenMasters.of("qits-release-service", "qits-release");
+
+  static final String NO_RELEASE_REQUEST = "no release request with the given id";
+
+  /**
+   * The state qits-release has yet to record (qits-3841): a released request whose deploy hold was
+   * switched on with a reason, one of whose sources names a work item. Until it is recorded its row
+   * is skipped and written into no pact.
+   */
+  static final String A_HELD_RELEASE_REQUEST =
+      "a released request whose deploy is held for a ticket";
+
+  public static final Contract RELEASE =
+      Contract.of(
+          RELEASE_MASTERS,
+          // Who held the released request, why (qits-2806), and the first work item it carries.
+          Check.of(
+              HttpHoldIssueDesk.class,
+              "releaseRequest",
+              holdIssueRow(A_HELD_RELEASE_REQUEST, "getReleaseRequest")
+                  .consumes(
+                      "request.deployHoldBy",
+                      "request.deployHoldReason",
+                      "request.items[].workItem.qualifiedId")
+                  .anyLength("request.items"),
+              (url, recorded) -> {
+                HoldIssueDesk.Held held =
+                    ProjectDirectories.holdIssuesAt(null, url + "/release/api")
+                        .releaseRequest(
+                            recorded.params().get("repoId"), recorded.params().get("requestId"))
+                        .orElseThrow(() -> new AssertionError("the request is read"));
+                JsonNode request =
+                    RELEASE_MASTERS
+                        .json(A_HELD_RELEASE_REQUEST, "getReleaseRequest")
+                        .path("request");
+                assertNotNull(held.holder(), "deployHoldBy");
+                assertEquals(request.path("deployHoldReason").asText(), held.reason());
+                assertEquals(
+                    request.path("items").path(0).path("workItem").path("qualifiedId").asText(),
+                    held.workItem());
+              }),
+          // An unknown request: 404, and the issue is filed without a holder or a related item.
+          Check.of(
+              HttpHoldIssueDesk.class,
+              "releaseRequest",
+              holdIssueRow(NO_RELEASE_REQUEST, "getReleaseRequest"),
+              (url, recorded) ->
+                  assertEquals(
+                      java.util.Optional.empty(),
+                      ProjectDirectories.holdIssuesAt(null, url + "/release/api")
+                          .releaseRequest(
+                              recorded.params().get("repoId"),
+                              recorded.params().get("requestId")))));
+
   /** Every contract this repository holds. */
   public static List<Contract> all() {
-    return List.of(IDP, GITHOST, ARTIFACTS, EGRESS, CERTIFICATES, PROJECTS);
+    return List.of(IDP, GITHOST, ARTIFACTS, EGRESS, CERTIFICATES, PROJECTS, RELEASE);
   }
 }

@@ -36,6 +36,9 @@ contracts:
     # HttpPublicCertificateSource's read of the public certificate a `tls: wildcard` deployment is
     # handed (qits-3258).
     qits-certificates-service: { packages: [maven] }
+    # HttpHoldIssueDesk's read of a held release request (qits-2803), from qits-release since
+    # qits-projects stopped answering it (qits-3841). The issue doors stay qits-projects'.
+    qits-release-service: { packages: [maven] }
 # THE SITE IS SPELLED, AND IT NAMES THE COMPONENT. `true` derives it from the REPOSITORY name,
 # which would put the retired tier modifier in a storage id and then MOVE that id the day the
 # repository is renamed — a bundle's history stranded under a name nothing publishes to any

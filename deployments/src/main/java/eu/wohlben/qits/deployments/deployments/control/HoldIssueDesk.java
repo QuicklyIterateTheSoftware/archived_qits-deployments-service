@@ -3,16 +3,16 @@ package eu.wohlben.qits.deployments.deployments.control;
 import java.util.Optional;
 
 /**
- * The seam to qits-projects' issue doors and its release request read (qits-2803), which {@link
- * HoldIssues} uses to put a held deploy on the board: {@code GET
- * /projects/api/repositories/{repoId}/release-requests/{qualifiedId}} for who held it, why, and the
- * work item it carries, {@code POST /projects/api/work} to file the issue, and {@code POST
- * /projects/api/work/{qualifiedId}/status} to resolve it — all with this component's own {@code
- * qits:system} bearer. Its implementation is {@code projectshost/HttpHoldIssueDesk}; the suite
+ * The seam to qits-release's release request read and qits-projects' issue doors (qits-2803), which
+ * {@link HoldIssues} uses to put a held deploy on the board: {@code GET
+ * /release/api/repositories/{repoId}/release-requests/{qualifiedId}} for who held it, why, and the
+ * work item it carries (qits-release since qits-3841), {@code POST /projects/api/work} to file the
+ * issue, and {@code POST /projects/api/work/{qualifiedId}/status} to resolve it — all with this
+ * component's own {@code qits:system} bearer. Its implementation is {@code projectshost/HttpHoldIssueDesk}; the suite
  * installs {@code FakeHoldIssueDesk}.
  *
- * <p>Every call throws {@link ProjectDirectoryException} when qits-projects could not be reached or
- * answered what its door does not promise; {@link HoldIssues} tries again on its next pass.
+ * <p>Every call throws {@link ProjectDirectoryException} when qits-release or qits-projects could
+ * not be reached or answered what its door does not promise; {@link HoldIssues} tries again on its next pass.
  */
 public interface HoldIssueDesk {
 
@@ -22,7 +22,7 @@ public interface HoldIssueDesk {
    * @param holder who last switched the hold ({@code deployHoldBy}), or null
    * @param workItem the qualified id of the first work item the request's sources name, or null
    * @param reason the one-line reason the hold was given ({@code deployHoldReason}, qits-2806), or
-   *     null when none was given — or when qits-projects is older than the reason and sends none
+   *     null when none was given
    */
   record Held(String holder, String workItem, String reason) {
 
@@ -33,7 +33,7 @@ public interface HoldIssueDesk {
   }
 
   /**
-   * The release request's hold, or empty when qits-projects knows no such request (a 404) — the
+   * The release request's hold, or empty when qits-release knows no such request (a 404) — the
    * issue is then filed without a holder or a related item rather than not at all.
    */
   Optional<Held> releaseRequest(String repoId, String releaseRequestQualifiedId);

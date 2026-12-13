@@ -21,20 +21,23 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
 /**
- * qits-projects' release request read and issue doors (qits-2803), over the JDK {@link HttpClient},
- * with this component's own {@code qits} client bearer ({@link GitHostBearer}, {@code qits:system},
- * which all three doors admit). The pact rows are {@code Contracts.PROJECTS}.
+ * qits-release's release request read and qits-projects' issue doors (qits-2803), over the JDK
+ * {@link HttpClient}, with this component's own {@code qits} client bearer ({@link GitHostBearer},
+ * {@code qits:system}, which all three doors admit). The pact rows are {@code Contracts.RELEASE}
+ * (the read) and {@code Contracts.PROJECTS} (the issue).
  *
  * <pre>
- * GET  &lt;url&gt;/repositories/{repoId}/release-requests/{qualifiedId} → request.deployHoldBy,
- *                                                                  request.deployHoldReason,
- *                                                                  request.items[].workItem.qualifiedId
- * POST &lt;url&gt;/work                         {archetype: ISSUE, …}  → qualifiedId
- * POST &lt;url&gt;/work/{qualifiedId}/status    {target: RESOLVED, reason}
+ * GET  &lt;release url&gt;/repositories/{repoId}/release-requests/{qualifiedId}
+ *                                         → request.deployHoldBy, request.deployHoldReason,
+ *                                           request.items[].workItem.qualifiedId
+ * POST &lt;projects url&gt;/work                      {archetype: ISSUE, …}  → qualifiedId
+ * POST &lt;projects url&gt;/work/{qualifiedId}/status {target: RESOLVED, reason}
  * </pre>
  *
- * <p>Dialled at {@code qits.deployments.projects.url}, as {@link HttpProjectDirectory} is. Read and
- * written as JSON trees, so no wire type joins the native image's reflection list.
+ * <p>The read is dialled at {@code qits.deployments.release.url} and nowhere else: qits-projects no
+ * longer answers it (qits-3841). The issue doors are dialled at {@code qits.deployments.projects.url},
+ * as {@link HttpProjectDirectory}'s project listing is. Read and written as JSON trees, so no wire
+ * type joins the native image's reflection list.
  */
 @ApplicationScoped
 public class HttpHoldIssueDesk implements HoldIssueDesk {
@@ -43,13 +46,17 @@ public class HttpHoldIssueDesk implements HoldIssueDesk {
 
   static final int DETAIL_MAX_CHARS = 300;
 
+  private static final String PROJECTS = "qits-projects";
+
+  private static final String RELEASE = "qits-release";
+
   private static final ObjectMapper JSON = new ObjectMapper();
 
   @ConfigProperty(name = "qits.deployments.projects.url")
   String url;
 
   @ConfigProperty(name = "qits.deployments.release.url")
-  Optional<String> releaseUrl = Optional.empty();
+  String releaseUrl;
 
   @ConfigProperty(name = "qits.deployments.projects.timeout-seconds")
   long timeoutSeconds;
@@ -90,7 +97,7 @@ public class HttpHoldIssueDesk implements HoldIssueDesk {
     if (response.statusCode() == 404) {
       return Optional.empty();
     }
-    JsonNode request = answer("GET", path, response, 200).path("request");
+    JsonNode request = answer(RELEASE, "GET", path, response, 200).path("request");
     String workItem = null;
     for (JsonNode item : request.path("items")) {
       workItem = text(item.path("workItem"), "qualifiedId");
@@ -98,8 +105,7 @@ public class HttpHoldIssueDesk implements HoldIssueDesk {
         break;
       }
     }
-    // deployHoldReason is qits-2806's: a qits-projects older than it sends none, which reads as no
-    // reason given.
+    // deployHoldReason is qits-2806's: an answer without it reads as no reason given.
     return Optional.of(
         new Held(text(request, "deployHoldBy"), workItem, text(request, "deployHoldReason")));
   }
@@ -114,7 +120,7 @@ public class HttpHoldIssueDesk implements HoldIssueDesk {
     if (relatedTo != null) {
       body.put("relatedTo", relatedTo);
     }
-    JsonNode created = answer("POST", "/work", send("POST", "/work", body), 201);
+    JsonNode created = answer(PROJECTS, "POST", "/work", send("POST", "/work", body), 201);
     String qualifiedId = text(created, "qualifiedId");
     if (qualifiedId == null) {
       throw new ProjectDirectoryException("qits-projects answered POST /work without `qualifiedId`");
@@ -136,7 +142,7 @@ public class HttpHoldIssueDesk implements HoldIssueDesk {
           response.statusCode(), issueQualifiedId, detailOf(response.body()));
       return;
     }
-    answer("POST", path, response, 200);
+    answer(PROJECTS, "POST", path, response, 200);
   }
 
   private HttpResponse<String> send(String method, String path, JsonNode body) {
@@ -181,10 +187,11 @@ public class HttpHoldIssueDesk implements HoldIssueDesk {
   }
 
   private static JsonNode answer(
-      String method, String path, HttpResponse<String> response, int expected) {
+      String provider, String method, String path, HttpResponse<String> response, int expected) {
     if (response.statusCode() != expected) {
       throw new ProjectDirectoryException(
-          "qits-projects answered "
+          provider
+              + " answered "
               + response.statusCode()
               + " to "
               + method
@@ -208,20 +215,18 @@ public class HttpHoldIssueDesk implements HoldIssueDesk {
   }
 
   private String base() {
-    if (url == null || url.isBlank()) {
-      throw new ProjectDirectoryException("no address is configured for qits-projects");
-    }
-    return url.strip().replaceAll("/+$", "");
+    return baseOf(url, PROJECTS);
   }
 
   private String releaseBase() {
-    if (releaseUrl != null) {
-      String configured = releaseUrl.map(String::strip).filter(s -> !s.isBlank()).orElse(null);
-      if (configured != null) {
-        return configured.replaceAll("/+$", "");
-      }
+    return baseOf(releaseUrl, RELEASE);
+  }
+
+  private static String baseOf(String configured, String provider) {
+    if (configured == null || configured.isBlank()) {
+      throw new ProjectDirectoryException("no address is configured for " + provider);
     }
-    return base();
+    return configured.strip().replaceAll("/+$", "");
   }
 
   private static String segment(String value) {

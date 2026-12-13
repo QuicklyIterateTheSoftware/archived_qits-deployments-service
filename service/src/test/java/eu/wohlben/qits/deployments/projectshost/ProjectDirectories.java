@@ -35,10 +35,16 @@ public final class ProjectDirectories {
     return directory;
   }
 
-  /** {@link HttpHoldIssueDesk} the same way (qits-2803). */
-  public static HttpHoldIssueDesk holdIssuesAt(String url) {
+  /**
+   * {@link HttpHoldIssueDesk} the same way (qits-2803).
+   *
+   * @param url qits-projects' base, {@code …/projects/api}, for the issue doors
+   * @param releaseUrl qits-release's base, {@code …/release/api}, for the release request read
+   */
+  public static HttpHoldIssueDesk holdIssuesAt(String url, String releaseUrl) {
     HttpHoldIssueDesk desk = new HttpHoldIssueDesk();
     desk.url = url;
+    desk.releaseUrl = releaseUrl;
     desk.timeoutSeconds = 5;
     desk.clients = QitsHttpClients.of(OpenTelemetry.noop(), null);
     desk.bearer = () -> Optional.of(BEARER);

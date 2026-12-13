@@ -17,7 +17,7 @@ private postgres' one-shot containers, qits-2175), `FakeEdgeRouteClient` behind 
 (the private edges' route-table door, qits-2174, qits-2304), `FakeEgressGrantClient` behind
 `EgressGrantClient` (qits-egress's grant-table door, qits-2523) and `FakeProjectDirectory` behind
 `ProjectDirectory` (qits-projects' project reads and the githost's wrapper reads, qits-2659, qits-3387) and `FakeHoldIssueDesk`
-behind `HoldIssueDesk` (qits-projects' release request read and issue doors, qits-2803). **Ten fakes** — the ancestor's stub HTTP server for the topology dissolved
+behind `HoldIssueDesk` (qits-release's release request read and qits-projects' issue doors, qits-2803, qits-3841). **Ten fakes** — the ancestor's stub HTTP server for the topology dissolved
 when the topology became a repository query, and `FakeDeclarationSeed` went with qits-configuration
 (qits-1393).
 
@@ -2521,8 +2521,9 @@ rows written before that.)
     bearer, `qits:system`). It does this for every held request with no `hold_issue` (V28) that is
     still `ReleaseTips.isTip`. The issue is titled `Deploy held: <app>@<version> in <tier>`. Its
     description, at most 280 characters, names the release request, who held it
-    (`deployHoldBy`, read off `GET …/release-requests/{qid}`), why (`deployHoldReason`, quoted, or
-    "no reason was given"; qits-2806 — an older qits-projects sends none, which reads as none) and
+    (`deployHoldBy`, read off qits-release's `GET …/release-requests/{qid}` at
+    `qits.deployments.release.url`, qits-3841 — qits-projects no longer answers it and is no
+    fallback), why (`deployHoldReason`, quoted, or "no reason was given"; qits-2806) and
     `qits deployments requests approve --request <id>`. Too long, the wording compacts, then the
     holder goes, then the reason is cut with `…`; the approve command always stays whole. It is related to the request's first work item. The issue is
     resolved with a one-line reason, and `hold_issue_resolved_at` is stamped, once the request is
@@ -2531,7 +2532,10 @@ rows written before that.)
     (`qits.deployments.hold-issue-sweep-seconds`, 300) retries while qits-projects is down, and
     the boot pass covers requests held before V28. A filing whose answer was lost is filed again,
     a duplicate a person closes. A 404 or 409 on the resolve means the issue is no longer open.
-    `PdHoldIssuesTest` holds all of it, and the pact rows are `Contracts.PROJECTS`.
+    `PdHoldIssuesTest` holds all of it. The pact rows are `Contracts.RELEASE` for the read (against
+    `qits-release-golden-masters`: `no release request with the given id`, and `a released request
+    whose deploy is held for a ticket`, skipped until qits-release records it) and
+    `Contracts.PROJECTS` for the issue.
 - **It is a read surface too** (`PdDeploymentRequestController`, `qits:admin` + `qits:agent` +
   `qits:system` — the last so qits-projects can draw a release's deploy phase without forwarding a
   person's session headers; see *Addressing and auth* — with every read
