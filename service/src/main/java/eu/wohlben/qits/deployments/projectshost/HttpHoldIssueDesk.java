@@ -16,6 +16,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
@@ -29,7 +30,7 @@ import org.jboss.logging.Logger;
  * <pre>
  * GET  &lt;release url&gt;/repositories/{repoId}/release-requests/{qualifiedId}
  *                                         → request.deployHoldBy, request.deployHoldReason,
- *                                           request.items[].workItem.qualifiedId
+ *                                           request.sources[].name
  * POST &lt;projects url&gt;/work                      {archetype: ISSUE, …}  → qualifiedId
  * POST &lt;projects url&gt;/work/{qualifiedId}/status {target: RESOLVED, reason}
  * </pre>
@@ -38,6 +39,10 @@ import org.jboss.logging.Logger;
  * longer answers it (qits-3841). The issue doors are dialled at {@code qits.deployments.projects.url},
  * as {@link HttpProjectDirectory}'s project listing is. Read and written as JSON trees, so no wire
  * type joins the native image's reflection list.
+ *
+ * <p>The work item a held request is for is the first of its sources that is a work item's branch,
+ * {@code ticket/<qualifiedId>} or {@code epic/<qualifiedId>} ({@link #workItemOf}): qits-release
+ * names no work item anywhere else in its answer (qits-3875).
  */
 @ApplicationScoped
 public class HttpHoldIssueDesk implements HoldIssueDesk {
@@ -97,17 +102,40 @@ public class HttpHoldIssueDesk implements HoldIssueDesk {
     if (response.statusCode() == 404) {
       return Optional.empty();
     }
-    JsonNode request = answer(RELEASE, "GET", path, response, 200).path("request");
+    return Optional.of(heldOf(answer(RELEASE, "GET", path, response, 200).path("request")));
+  }
+
+  /** Who held a release request ({@code request} of qits-release's answer), why, and for what. */
+  static Held heldOf(JsonNode request) {
     String workItem = null;
-    for (JsonNode item : request.path("items")) {
-      workItem = text(item.path("workItem"), "qualifiedId");
+    for (JsonNode source : request.path("sources")) {
+      workItem = workItemOf(text(source, "name"));
       if (workItem != null) {
         break;
       }
     }
     // deployHoldReason is qits-2806's: an answer without it reads as no reason given.
-    return Optional.of(
-        new Held(text(request, "deployHoldBy"), workItem, text(request, "deployHoldReason")));
+    return new Held(text(request, "deployHoldBy"), workItem, text(request, "deployHoldReason"));
+  }
+
+  /** The branch prefixes that name a work item, each followed by its qualified id. */
+  private static final List<String> WORK_ITEM_BRANCHES = List.of("ticket/", "epic/");
+
+  /**
+   * The qualified id a source branch names, {@code ticket/qits-12} → {@code qits-12}, or {@code
+   * null} for a branch that names no work item ({@code main}, {@code maintenance/…}).
+   */
+  public static String workItemOf(String branch) {
+    if (branch == null) {
+      return null;
+    }
+    for (String prefix : WORK_ITEM_BRANCHES) {
+      if (branch.startsWith(prefix)) {
+        String qualifiedId = branch.substring(prefix.length()).strip();
+        return qualifiedId.isEmpty() || qualifiedId.contains("/") ? null : qualifiedId;
+      }
+    }
+    return null;
   }
 
   @Override

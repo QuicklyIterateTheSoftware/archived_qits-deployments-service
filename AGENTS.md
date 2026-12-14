@@ -2534,8 +2534,8 @@ rows written before that.)
     a duplicate a person closes. A 404 or 409 on the resolve means the issue is no longer open.
     `PdHoldIssuesTest` holds all of it. The pact rows are `Contracts.RELEASE` for the read (against
     `qits-release-golden-masters`: `no release request with the given id`, and `a released request
-    whose deploy is held for a ticket`, skipped until qits-release records it) and
-    `Contracts.PROJECTS` for the issue.
+    whose deploy is held for a ticket`, whose work item is the first `ticket/<id>` or `epic/<id>`
+    branch among `request.sources[].name`, qits-3875) and `Contracts.PROJECTS` for the issue.
 - **It is a read surface too** (`PdDeploymentRequestController`, `qits:admin` + `qits:agent` +
   `qits:system` — the last so qits-projects can draw a release's deploy phase without forwarding a
   person's session headers; see *Addressing and auth* — with every read

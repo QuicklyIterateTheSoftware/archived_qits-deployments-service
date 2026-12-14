@@ -807,9 +807,8 @@ public final class Contracts {
   static final String NO_RELEASE_REQUEST = "no release request with the given id";
 
   /**
-   * The state qits-release has yet to record (qits-3841): a released request whose deploy hold was
-   * switched on with a reason, one of whose sources names a work item. Until it is recorded its row
-   * is skipped and written into no pact.
+   * A released request whose deploy hold was switched on with a reason, one of whose sources is a
+   * work item's branch ({@code ticket/qits-12}); recorded by qits-release for qits-3875.
    */
   static final String A_HELD_RELEASE_REQUEST =
       "a released request whose deploy is held for a ticket";
@@ -817,16 +816,15 @@ public final class Contracts {
   public static final Contract RELEASE =
       Contract.of(
           RELEASE_MASTERS,
-          // Who held the released request, why (qits-2806), and the first work item it carries.
+          // Who held the released request, why (qits-2806), and the first work item among its
+          // sources (qits-3875: a ticket/<id> or epic/<id> branch).
           Check.of(
               HttpHoldIssueDesk.class,
               "releaseRequest",
               holdIssueRow(A_HELD_RELEASE_REQUEST, "getReleaseRequest")
                   .consumes(
-                      "request.deployHoldBy",
-                      "request.deployHoldReason",
-                      "request.items[].workItem.qualifiedId")
-                  .anyLength("request.items"),
+                      "request.deployHoldBy", "request.deployHoldReason", "request.sources[].name")
+                  .anyLength("request.sources"),
               (url, recorded) -> {
                 HoldIssueDesk.Held held =
                     ProjectDirectories.holdIssuesAt(null, url + "/release/api")
@@ -839,8 +837,12 @@ public final class Contracts {
                         .path("request");
                 assertNotNull(held.holder(), "deployHoldBy");
                 assertEquals(request.path("deployHoldReason").asText(), held.reason());
+                // The mock answers every source in the first recorded one's shape and value
+                // (main), so what this row owes is the name read off it; that the recorded answer
+                // as a whole names ticket/qits-12 is HttpHoldIssueDeskTest's.
                 assertEquals(
-                    request.path("items").path(0).path("workItem").path("qualifiedId").asText(),
+                    HttpHoldIssueDesk.workItemOf(
+                        request.path("sources").path(0).path("name").asText()),
                     held.workItem());
               }),
           // An unknown request: 404, and the issue is filed without a holder or a related item.
