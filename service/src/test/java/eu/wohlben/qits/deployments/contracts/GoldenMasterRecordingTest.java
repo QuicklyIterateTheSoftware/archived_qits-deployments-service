@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import eu.wohlben.qits.deployments.api.SuiteBearers;
+import eu.wohlben.qits.deployments.deployments.control.DeployService;
 import eu.wohlben.qits.eventstream.contracts.PublishedEvents;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.response.Response;
@@ -48,9 +49,10 @@ import org.junit.jupiter.api.Test;
  *
  * <p><b>Each operation's entry names the events its request published</b> (qits-3410): {@code
  * "publishes"}, the sorted distinct {@code QitsEvent.name()}s {@link PublishedEvents} saw between
- * the state being set up and the response being read — one request's window, so nothing the state
- * itself published counts, and nothing published after the response returned (a deployment the
- * {@code pd-deploy-worker} runs, a sweep) is recorded. Written only where the list is not empty;
+ * the state being set up and the response being read, with the {@code pd-deploy-worker} waited out
+ * on both sides — one request's window, so nothing the state itself published counts, and what the
+ * request handed the worker is in it on every run, however slow the machine. Written only where the
+ * list is not empty;
  * {@code "publishesRecorded": true} at the top says the index carries the key at all. The bus
  * stays dark in {@code %test}: the observer is told before the enabled check, and both announcers
  * ({@code DeployEventAnnouncer}, {@code EnvironmentEventAnnouncer}) are the shipped beans here, so
@@ -645,14 +647,22 @@ class GoldenMasterRecordingTest {
   /** The bus's test observer: which events one recorded request published (qits-3410). */
   @Inject PublishedEvents published;
 
+  /** Owner of {@code pd-deploy-worker}, which {@link #record} waits out on both sides. */
+  @Inject DeployService deployWorker;
+
   /**
-   * The events no {@code publishes} names, because the request never publishes them itself: a
-   * queued deployment is run by {@code pd-deploy-worker}, a thread of its own, which announces it
-   * started, active or failed whenever it gets there — inside one run's window and in the next
-   * interaction's (or none) in another. {@code approveDeploymentRequest} named {@code
-   * DeploymentStarted} on some runs only. {@code DeploymentQueued}, {@code DeploymentRequestDeclined},
-   * {@code ApplicationRollbackRequested} and the three environment events are published on the
-   * request's thread before it answers, and are recorded.
+   * The events no {@code publishes} names: what running a queued deployment says about it —
+   * started, then active or failed — rather than what the request did. They come from {@code
+   * pd-deploy-worker} running the deployment, and say how the suite's fake driver fared, not what
+   * a consumer of the door is promised.
+   *
+   * <p>Everything else is recorded, from whichever thread: {@code DeploymentRequestDeclined},
+   * {@code ApplicationRollbackRequested}, the three environment events and the approve door's
+   * {@code DeploymentQueued} are published on the request's thread before it answers; the
+   * redeploy, start and rollback doors only hand the worker an operation, and their {@code
+   * DeploymentQueued} is the worker's. That one raced the window: the CI node (qdeps-rr-36) closed
+   * it before the worker got there and recorded {@code redeployApplication} with no {@code
+   * publishes}, which is why {@link #record} waits the worker out before the window closes.
    */
   static final Set<String> OFF_REQUEST_THREAD =
       Set.of("DeploymentActive", "DeploymentFailed", "DeploymentStarted");
@@ -811,7 +821,10 @@ class GoldenMasterRecordingTest {
     List<String> publishes;
     // The window is this one request: opened after the state is set up, so nothing it published
     // counts, and closed once the answer is read (call() reads it), before cleanUp() deletes what
-    // the state made.
+    // the state made. Both edges wait out pd-deploy-worker first: the opening one so nothing the
+    // state (or an earlier interaction) queued there is said inside this window, the closing one
+    // so everything this request queued there has been said before it closes.
+    settleDeployWorker();
     published.start();
     try {
       // A recorded call names its caller rather than leaning on a forward-auth dev user (epic
@@ -827,10 +840,38 @@ class GoldenMasterRecordingTest {
                       interaction.method(), interaction.path())),
               committedParams.getOrDefault(ProviderStates.slug(interaction.state()), Map.of()));
     } finally {
-      publishes = published.stop();
-      states.cleanUp();
+      try {
+        settleDeployWorker();
+      } finally {
+        publishes = published.stop();
+        states.cleanUp();
+      }
     }
     return recorded.withPublishes(publishes);
+  }
+
+  /**
+   * How many times {@link #settleDeployWorker} drains the worker. One drain ({@link
+   * DeployService#awaitIdle}, a no-op behind the queue of a single in-order thread) waits out what
+   * was queued when it was asked; a task it waited out may itself queue more before it ends — a
+   * deployment's {@code EgressGrantPusher.afterDeploy} settles an owed egress secret redeploy by
+   * queuing it, and that is the deepest such chain in the shipped code — so each further drain waits
+   * out the work the previous one's tasks queued.
+   */
+  private static final int DEPLOY_WORKER_DRAINS = 3;
+
+  /** Returns once everything queued on {@code pd-deploy-worker}, and what that queued, has run. */
+  private void settleDeployWorker() {
+    try {
+      for (int drain = 0; drain < DEPLOY_WORKER_DRAINS; drain++) {
+        deployWorker.awaitIdle();
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError("pd-deploy-worker was not waited out", e);
+    } catch (Exception e) {
+      throw new AssertionError("pd-deploy-worker was not waited out", e);
+    }
   }
 
   /** A gated interaction's index entry: its state's params, and the 401's empty answer. */
