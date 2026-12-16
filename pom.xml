@@ -181,7 +181,7 @@
         <qits.ingress-core.version>2026.1209.170101</qits.ingress-core.version>
         <!-- qits-certificates-client (qits-3258): the public certificate held in memory, fetched
              from qits-certificates and served per handshake, so a new one needs no restart. -->
-        <qits.certificates-client.version>2026.1214.142000</qits.certificates-client.version>
+        <qits.certificates-client.version>2026.1216.112301</qits.certificates-client.version>
     </properties>
 
     <dependencyManagement>
