@@ -11,7 +11,8 @@ artifacts:
 # published only when its content changed. `GoldenMasterRecordingTest` records them.
 contracts:
   application: qits-deployments
-  golden-masters: { from: golden-masters/, packages: [maven, npm] }
+  # Go too since qits-4001: qits-release (Go) writes its pact of the host check from them.
+  golden-masters: { from: golden-masters/, packages: [maven, npm, go] }
   # The entity exposure map EntityExposureTest keeps current (qits-1945), bundled as entities.json
   # in @contracts/qits-deployments by contract-docs.
   entities: docs/entities.json

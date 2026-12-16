@@ -268,6 +268,16 @@ class ConsumerPactVerificationTest {
     return states.params(ProviderStates.A_BRIDGED_SERVICE);
   }
 
+  @State(ProviderStates.A_HOST_ANOTHER_APPLICATION_CLAIMS)
+  Map<String, String> aHostAnotherApplicationClaims() {
+    return states.params(ProviderStates.A_HOST_ANOTHER_APPLICATION_CLAIMS);
+  }
+
+  @State(ProviderStates.A_HOST_NO_APPLICATION_CLAIMS)
+  Map<String, String> aHostNoApplicationClaims() {
+    return states.params(ProviderStates.A_HOST_NO_APPLICATION_CLAIMS);
+  }
+
   @State(ProviderStates.AN_EGRESS_GRANT_TABLE_WITH_ONE_ROUTE)
   Map<String, String> anEgressGrantTableWithOneRoute() {
     return states.params(ProviderStates.AN_EGRESS_GRANT_TABLE_WITH_ONE_ROUTE);

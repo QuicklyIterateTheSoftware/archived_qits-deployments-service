@@ -264,6 +264,21 @@ public class ProviderStates {
   public static final String A_BRIDGED_SERVICE = "a bridged service";
 
   /**
+   * The host check of a release (qits-4001): the designated environment, where {@code
+   * contract-holder} serves the host {@code claimed-<token>}, and a {@code deployments.yml} of the
+   * repository {@code contract-claimant} that claims the same host. The params are the repository
+   * and the file's text, as qits-release sends them.
+   */
+  public static final String A_HOST_ANOTHER_APPLICATION_CLAIMS =
+      "a host another application claims";
+
+  /**
+   * The same file, in a designated environment where no service claims its host: the check finds
+   * nothing.
+   */
+  public static final String A_HOST_NO_APPLICATION_CLAIMS = "a host no application claims";
+
+  /**
    * The resolver drift report (qits-3256): two private services, {@code contract-match} whose
    * live resolvers are the wanted list and {@code contract-drift} whose VIP moved, so its next
    * deployment updates them by a rolling update.
@@ -395,6 +410,8 @@ public class ProviderStates {
     states.put(A_PUBLIC_CLAIM_TABLE_WITH_ONE_CLAIM, this::aPublicClaimTableWithOneClaim);
     states.put(A_CLEAN_SPLIT, () -> aSplitCheck(false));
     states.put(A_BRIDGED_SERVICE, () -> aSplitCheck(true));
+    states.put(A_HOST_ANOTHER_APPLICATION_CLAIMS, () -> aHostCheck(true));
+    states.put(A_HOST_NO_APPLICATION_CLAIMS, () -> aHostCheck(false));
     states.put(A_PRIVATE_SERVICE_WHOSE_RESOLVERS_DRIFT, this::aPrivateServiceWhoseResolversDrift);
   }
 
@@ -603,6 +620,41 @@ public class ProviderStates {
     driver.scriptAttachedNetworks(priv.service(), Set.of("qits-private"));
     splitCheck.run(SPLIT_CHECKED_AT);
     return new Setup(new TreeMap<>(), List.of());
+  }
+
+  /**
+   * See {@link #A_HOST_ANOTHER_APPLICATION_CLAIMS} and {@link #A_HOST_NO_APPLICATION_CLAIMS}: both
+   * services private and {@code ingress: direct}, with no {@code takes_host_from} link.
+   */
+  private Setup aHostCheck(boolean claimed) {
+    awaitIdle();
+    driver.reset();
+    String token = token();
+    String environmentName = "contract-" + token;
+    String environmentId = createEnvironment(environmentName, true);
+    String host = "claimed-" + token;
+    if (claimed) {
+      Map<String, String> labels = new LinkedHashMap<>();
+      labels.put(DeploymentDriver.APP_NAME_LABEL, "contract-holder");
+      labels.put(DeploymentDriver.ENVIRONMENT_LABEL, environmentId);
+      labels.put(DeploymentDriver.EXPOSURE_LABEL, "private");
+      labels.put(DeploymentDriver.INGRESS_LABEL, "direct");
+      labels.put(DeploymentDriver.HOSTS_LABEL, host);
+      labels.put(DeploymentDriver.ROUTES_LABEL, "/contract-holder");
+      labels.put(DeploymentDriver.UPSTREAM_PORT_LABEL, "8080");
+      driver.scriptLabelledServices(
+          List.of(
+              new DeploymentDriver.LabelledService(
+                  environmentName + "-contract-holder", labels)));
+    }
+    Map<String, String> params = new TreeMap<>();
+    params.put("repository", "contract-claimant");
+    params.put(
+        "declaration",
+        "host: "
+            + host
+            + "\nroutes: /contract-claimant\nexposure: private\ntls: wildcard\ningress: direct\n");
+    return new Setup(params, List.of(token));
   }
 
   /** See {@link #A_PRIVATE_SERVICE_WHOSE_RESOLVERS_DRIFT}: a report the fake driver answers. */

@@ -931,6 +931,44 @@ paths:
       security:
       - SecurityScheme:
         - qits:system
+  /deployments/api/host-claims/check:
+    post:
+      summary: Check a repository's deployments.yml against the hosts the running
+        applications claim — changes nothing
+      operationId: checkHostClaims
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HostCheckRequest"
+        required: true
+      responses:
+        "200":
+          description: The problems a deployment of it would be refused on; empty
+            when none
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HostCheckResponse"
+        "400":
+          description: No repository or no declaration
+        "503":
+          description: "The running services' labels could not be read, so nothing\
+            \ was checked"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Pd Host Claim Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+        - qits:agent
+        - qits:system
   /deployments/api/pins:
     get:
       summary: "The image shas deployments pin: what serves, and what a rollback restores"
@@ -1479,6 +1517,22 @@ components:
       properties:
         environment:
           $ref: "#/components/schemas/PdEnvironmentDto"
+    HostCheckRequest:
+      type: object
+      properties:
+        repository:
+          type: string
+        declaration:
+          type: string
+    HostCheckResponse:
+      type: object
+      properties:
+        application:
+          type: string
+        problems:
+          type: array
+          items:
+            type: string
     Instant:
       type: string
       format: date-time
@@ -2190,4 +2244,4 @@ components:
       description: Authentication
 info:
   title: qits-platform-deployments API
-  version: 2026.1211.114136
+  version: 2026.1216.115331

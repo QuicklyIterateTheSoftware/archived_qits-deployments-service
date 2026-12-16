@@ -270,6 +270,21 @@ class GoldenMasterRecordingTest {
               "/deployments/api/applications/{applicationId}/rollback",
               202,
               "{\"version\":\"{version}\",\"reason\":\"the newer version answers 500\"}"),
+          // qits-4001: qits-release's host check of a fold's deployments.yml, refused and passed.
+          write(
+              ProviderStates.A_HOST_ANOTHER_APPLICATION_CLAIMS,
+              "checkHostClaims",
+              "POST",
+              "/deployments/api/host-claims/check",
+              200,
+              "{\"repository\":\"{repository}\",\"declaration\":\"{declaration}\"}"),
+          write(
+              ProviderStates.A_HOST_NO_APPLICATION_CLAIMS,
+              "checkHostClaims",
+              "POST",
+              "/deployments/api/host-claims/check",
+              200,
+              "{\"repository\":\"{repository}\",\"declaration\":\"{declaration}\"}"),
           new Interaction(
               ProviderStates.AN_APPLICATION_HOLDING_A_SERVICE_CLIENT,
               "listIdpClientClaims",

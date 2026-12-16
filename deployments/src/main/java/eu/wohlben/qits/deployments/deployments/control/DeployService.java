@@ -1910,6 +1910,35 @@ public class DeployService implements ReleaseAnnouncements {
       imageDefaults = imageDefaults == null ? Map.of() : imageDefaults;
       inherited = inherited == null ? DeploymentDriver.InheritedSettings.NONE : inherited;
     }
+
+    /**
+     * The routing labels a deployment of this target writes on its service (qits-2174): the host,
+     * the routes, the upstream port, the API document and the navigation entries.
+     */
+    DeploymentDriver.RouteLabels routeLabels() {
+      return new DeploymentDriver.RouteLabels(
+          browserHost() == null ? List.of() : List.of(browserHost()),
+          routes(),
+          upstreamPort(),
+          apiDocs(),
+          DeploymentSpecParser.joinEntries(navigation()));
+    }
+
+    /**
+     * What a deployment of this target puts on the runtime, as the host rule reads it ({@link
+     * HostClaims}): the deploy asks it before it applies, and a release's check asks it before the
+     * release (qits-4001, {@link HostPreflight}), so the two cannot judge one file differently.
+     */
+    HostClaims.Deploying deploying() {
+      return new HostClaims.Deploying(
+          PdNetworks.alias(environmentName(), applicationName()),
+          environmentId(),
+          applicationName(),
+          exposure(),
+          routeLabels(),
+          access(),
+          renamedFrom());
+    }
   }
 
   /**
@@ -3167,7 +3196,7 @@ public class DeployService implements ReleaseAnnouncements {
    * {@link #approve} rebuilds for the one tier a held request names. A pure function of its
    * arguments: no catalogue write, no driver call.
    */
-  private Target targetIn(
+  static Target targetIn(
       PdEnvironment environment,
       String applicationName,
       DeploymentSpec spec,
@@ -4005,12 +4034,7 @@ public class DeployService implements ReleaseAnnouncements {
      * snapshot and the {@code DeploymentActive} frame are built from, so the three cannot disagree.
      */
     DeploymentDriver.RouteLabels routeLabels() {
-      return new DeploymentDriver.RouteLabels(
-          browserHost() == null ? List.of() : List.of(browserHost()),
-          target.routes(),
-          target.upstreamPort(),
-          target.apiDocs(),
-          DeploymentSpecParser.joinEntries(target.navigation()));
+      return target.routeLabels();
     }
   }
 
@@ -4290,16 +4314,7 @@ public class DeployService implements ReleaseAnnouncements {
     // The hosts (qits-3261): a deployment that claims another application's host, an environment
     // name or a platform name fails here, while nothing has been stopped or applied. Asked after
     // the pull, so a missing image is still IMAGE_MISSING, and before any move stops anything.
-    String hostClash =
-        hostClaims.clash(
-            new HostClaims.Deploying(
-                plan.wireAlias(),
-                plan.environmentId(),
-                plan.applicationName(),
-                plan.exposure(),
-                plan.routeLabels(),
-                plan.access(),
-                plan.renamedFrom()));
+    String hostClash = hostClaims.clash(plan.target().deploying());
     if (hostClash != null) {
       finish(deploymentId, target, PdDeploymentStatus.FAILED, hostClash);
       return;

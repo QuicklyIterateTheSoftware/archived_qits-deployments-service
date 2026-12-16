@@ -313,6 +313,64 @@
       ]
     },
     {
+      "name": "a host another application claims",
+      "slug": "a-host-another-application-claims",
+      "params": {
+        "declaration": "host: claimed-00000001\nroutes: /contract-claimant\nexposure: private\ntls: wildcard\ningress: direct\n",
+        "repository": "contract-claimant"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "checkHostClaims",
+          "method": "POST",
+          "path": "/deployments/api/host-claims/check",
+          "body": {
+            "repository": "{repository}",
+            "declaration": "{declaration}"
+          },
+          "status": 200,
+          "file": "a-host-another-application-claims/checkHostClaims.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [
+              "$.problems[*]"
+            ],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a host no application claims",
+      "slug": "a-host-no-application-claims",
+      "params": {
+        "declaration": "host: claimed-00000001\nroutes: /contract-claimant\nexposure: private\ntls: wildcard\ningress: direct\n",
+        "repository": "contract-claimant"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "checkHostClaims",
+          "method": "POST",
+          "path": "/deployments/api/host-claims/check",
+          "body": {
+            "repository": "{repository}",
+            "declaration": "{declaration}"
+          },
+          "status": 200,
+          "file": "a-host-no-application-claims/checkHostClaims.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a private service whose resolvers drift",
       "slug": "a-private-service-whose-resolvers-drift",
       "params": {},

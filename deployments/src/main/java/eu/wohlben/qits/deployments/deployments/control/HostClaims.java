@@ -75,13 +75,32 @@ public class HostClaims {
    * cannot be read.
    */
   public String clash(Deploying deploying) {
-    String application = deploying.applicationName();
-    Optional<List<DeploymentDriver.LabelledService>> read = driver.labelledServices();
-    if (read.isEmpty()) {
+    Optional<List<String>> refusals = refusals(deploying);
+    if (refusals.isEmpty()) {
       LOG.warnf(
           "The services' labels could not be read; the hosts %s claims are not checked",
           deploying.service());
       return null;
+    }
+    if (refusals.get().isEmpty()) {
+      return null;
+    }
+    String problem = refusals.get().get(0);
+    LOG.errorf("%s refused: %s", deploying.service(), problem);
+    return "[" + problem + "; nothing was changed]";
+  }
+
+  /**
+   * The host problems {@code deploying} would ADD, by the rule of {@link #clash}, and nothing
+   * else: a problem already there without it is a WARN, not a refusal. Empty when the runtime's
+   * labels cannot be read, which checks nothing. It changes nothing either, so a release's check
+   * (qits-4001, {@link HostPreflight}) asks it before anything is deployed.
+   */
+  public Optional<List<String>> refusals(Deploying deploying) {
+    String application = deploying.applicationName();
+    Optional<List<DeploymentDriver.LabelledService>> read = driver.labelledServices();
+    if (read.isEmpty()) {
+      return Optional.empty();
     }
     List<DeploymentDriver.LabelledService> after = new ArrayList<>();
     for (DeploymentDriver.LabelledService other : read.get()) {
@@ -94,18 +113,18 @@ public class HostClaims {
     Map<String, String> names = QuarkusTransaction.requiringNew().call(this::environmentNames);
     List<String> added = problems(hostClaims(after, names), names.values(), application);
     if (added.isEmpty()) {
-      return null;
+      return Optional.of(List.of());
     }
     List<String> already = problems(hostClaims(read.get(), names), names.values(), application);
+    List<String> refusals = new ArrayList<>();
     for (String problem : added) {
       if (already.contains(problem)) {
         LOG.warnf("%s, with or without this deployment of %s", problem, deploying.service());
         continue;
       }
-      LOG.errorf("%s refused: %s", deploying.service(), problem);
-      return "[" + problem + "; nothing was changed]";
+      refusals.add(problem);
     }
-    return null;
+    return Optional.of(List.copyOf(refusals));
   }
 
   /**

@@ -63,6 +63,8 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
       PdDeploymentRequestController.ListDeploymentRequestsResponse.class,
       PdDeploymentRequestController.DeploymentRequestResponse.class,
       PdDeploymentRequestController.DeclineRequest.class,
+      PdHostClaimController.HostCheckRequest.class,
+      PdHostClaimController.HostCheckResponse.class,
       PdPinController.ListPinsResponse.class,
       PdSettingController.PutSettingRequest.class,
       PdSettingController.ListSettingsResponse.class,
