@@ -1,6 +1,7 @@
 {
   "formatVersion": 1,
   "provider": "qits-deployments",
+  "publishesRecorded": true,
   "states": [
     {
       "name": "a bridged service",
@@ -187,7 +188,10 @@
               "$.deployment.applicationName"
             ],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "DeploymentQueued"
+          ]
         },
         {
           "operationId": "getDeploymentRequest",
@@ -246,7 +250,10 @@
               "$.deploymentRequest.repoId"
             ],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "DeploymentRequestDeclined"
+          ]
         },
         {
           "operationId": "getDeploymentRequest",
@@ -992,7 +999,10 @@
               "$.services[*]"
             ],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "DeploymentQueued"
+          ]
         },
         {
           "operationId": "restartApplication",
@@ -1125,7 +1135,10 @@
               "$.applicationName"
             ],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "ApplicationRollbackRequested"
+          ]
         }
       ]
     },
@@ -1435,7 +1448,10 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "EnvironmentDeleted"
+          ]
         }
       ]
     },
@@ -1471,7 +1487,10 @@
               "$.environment.network"
             ],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "EnvironmentCreated"
+          ]
         }
       ]
     },
@@ -1550,7 +1569,10 @@
               "$.environment.network"
             ],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "EnvironmentChanged"
+          ]
         }
       ]
     }

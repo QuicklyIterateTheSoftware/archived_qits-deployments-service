@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import eu.wohlben.qits.deployments.api.SuiteBearers;
+import eu.wohlben.qits.eventstream.contracts.PublishedEvents;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.response.Response;
 import jakarta.inject.Inject;
@@ -44,6 +45,16 @@ import org.junit.jupiter.api.Test;
  * committed {@code .json} no interaction produces any more. {@code -Dgolden.update=true} (or {@code
  * QITS_GOLDEN_UPDATE=true}) rewrites instead, and deletes such stale files; see {@link
  * GoldenFiles}.
+ *
+ * <p><b>Each operation's entry names the events its request published</b> (qits-3410): {@code
+ * "publishes"}, the sorted distinct {@code QitsEvent.name()}s {@link PublishedEvents} saw between
+ * the state being set up and the response being read — one request's window, so nothing the state
+ * itself published counts, and nothing published after the response returned (a deployment the
+ * {@code pd-deploy-worker} runs, a sweep) is recorded. Written only where the list is not empty;
+ * {@code "publishesRecorded": true} at the top says the index carries the key at all. The bus
+ * stays dark in {@code %test}: the observer is told before the enabled check, and both announcers
+ * ({@code DeployEventAnnouncer}, {@code EnvironmentEventAnnouncer}) are the shipped beans here, so
+ * there is no recording double to forward.
  */
 @QuarkusTest
 class GoldenMasterRecordingTest {
@@ -631,6 +642,21 @@ class GoldenMasterRecordingTest {
 
   @Inject ProviderStates states;
 
+  /** The bus's test observer: which events one recorded request published (qits-3410). */
+  @Inject PublishedEvents published;
+
+  /**
+   * The events no {@code publishes} names, because the request never publishes them itself: a
+   * queued deployment is run by {@code pd-deploy-worker}, a thread of its own, which announces it
+   * started, active or failed whenever it gets there — inside one run's window and in the next
+   * interaction's (or none) in another. {@code approveDeploymentRequest} named {@code
+   * DeploymentStarted} on some runs only. {@code DeploymentQueued}, {@code DeploymentRequestDeclined},
+   * {@code ApplicationRollbackRequested} and the three environment events are published on the
+   * request's thread before it answers, and are recorded.
+   */
+  static final Set<String> OFF_REQUEST_THREAD =
+      Set.of("DeploymentActive", "DeploymentFailed", "DeploymentStarted");
+
   /**
    * The committed index's frozen params, slug → param → frozen value: what pins a param's frozen id
    * numbers ({@link Freezer#seed(Map, Map)}), read once before recording.
@@ -701,6 +727,7 @@ class GoldenMasterRecordingTest {
       } else {
         frozen.put("listFilteredTo", interaction.listFilteredTo());
       }
+      putPublishes(operation, recorded.publishes());
       if (indexOperations
               .computeIfAbsent(slug, k -> new TreeMap<>())
               .put(interaction.operationId(), operation)
@@ -717,6 +744,7 @@ class GoldenMasterRecordingTest {
     ObjectNode index = JsonNodeFactory.instance.objectNode();
     index.put("formatVersion", FORMAT_VERSION);
     index.put("provider", PROVIDER);
+    index.put("publishesRecorded", true);
     ArrayNode stateArray = index.putArray("states");
     indexStates.forEach(
         (slug, state) -> {
@@ -753,26 +781,56 @@ class GoldenMasterRecordingTest {
     }
   }
 
-  /** One interaction's frozen answer, its frozen params and what was frozen where. */
-  record Recorded(JsonNode body, ObjectNode params, Freezer freezer) {}
+  /**
+   * One interaction's frozen answer, its frozen params, what was frozen where, and the events its
+   * request published.
+   */
+  record Recorded(JsonNode body, ObjectNode params, Freezer freezer, List<String> publishes) {
+
+    Recorded withPublishes(List<String> names) {
+      return new Recorded(body, params, freezer, names);
+    }
+  }
+
+  /**
+   * An operation's {@code publishes}: the sorted event names its request published, less {@link
+   * #OFF_REQUEST_THREAD}, and no key at all when that leaves none. Package-private for the
+   * machinery test.
+   */
+  static void putPublishes(ObjectNode operation, List<String> publishes) {
+    List<String> names =
+        new TreeSet<>(publishes).stream().filter(n -> !OFF_REQUEST_THREAD.contains(n)).toList();
+    if (!names.isEmpty()) {
+      operation.set("publishes", strings(names));
+    }
+  }
 
   private Recorded record(Interaction interaction) throws IOException {
     ProviderStates.Setup setup = states.setUp(interaction.state());
+    Recorded recorded;
+    List<String> publishes;
+    // The window is this one request: opened after the state is set up, so nothing it published
+    // counts, and closed once the answer is read (call() reads it), before cleanUp() deletes what
+    // the state made.
+    published.start();
     try {
       // A recorded call names its caller rather than leaning on a forward-auth dev user (epic
       // qits-543, qits-1362); the header is sent, not recorded, so the golden master stays the
       // consumer's shape.
-      return call(
-          interaction,
-          setup,
-          Map.of(
-              "Authorization",
-              SuiteBearers.forRequest(
-                  interaction.method(), interaction.path())),
-          committedParams.getOrDefault(ProviderStates.slug(interaction.state()), Map.of()));
+      recorded =
+          call(
+              interaction,
+              setup,
+              Map.of(
+                  "Authorization",
+                  SuiteBearers.forRequest(
+                      interaction.method(), interaction.path())),
+              committedParams.getOrDefault(ProviderStates.slug(interaction.state()), Map.of()));
     } finally {
+      publishes = published.stop();
       states.cleanUp();
     }
+    return recorded.withPublishes(publishes);
   }
 
   /** A gated interaction's index entry: its state's params, and the 401's empty answer. */
@@ -852,7 +910,7 @@ class GoldenMasterRecordingTest {
         new Freezer().seed(params, committedParams).uniqueTokens(setup.uniqueTokens());
     ObjectNode frozenParams = JsonNodeFactory.instance.objectNode();
     params.forEach((k, v) -> frozenParams.put(k, freezer.freezeParam(v)));
-    return new Recorded(freezer.freeze(body), frozenParams, freezer);
+    return new Recorded(freezer.freeze(body), frozenParams, freezer, List.of());
   }
 
   /**
