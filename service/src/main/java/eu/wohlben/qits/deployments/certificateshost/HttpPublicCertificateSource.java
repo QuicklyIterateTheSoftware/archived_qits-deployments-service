@@ -23,8 +23,10 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
  * qits-certificates' public certificate with its key (qits-3258, contract A1), over the JDK {@link
  * HttpClient}: {@code GET qits.deployments.certificates.url} with this component's own {@code qits}
  * client bearer ({@link GitHostBearer}, a {@code qits:system} JWT whose principal is {@code
- * application:qits-deployments}). The TLS listener's server certificate is checked against the
- * platform anchors alone ({@link PlatformTrust#anchorsOnly()}), with the host name.
+ * application:qits-deployments}). qits-certificates' TLS port serves the public certificate once
+ * one exists and a platform-CA one for the same host name until then (qits-3607), so its server
+ * certificate is checked against the public CAs and the platform anchors ({@link
+ * PlatformTrust#trustManager()}), with the host name.
  *
  * <p>Nothing here logs or puts the key into an exception message.
  */
@@ -61,7 +63,7 @@ public class HttpPublicCertificateSource implements PublicCertificateSource {
                   .connectTimeout(Duration.ofSeconds(timeoutSeconds));
           // No trust outside CDI: the pact's mock server speaks plain HTTP.
           if (trust != null) {
-            builder.sslContext(anchorsOnly());
+            builder.sslContext(publicOrPlatform());
           }
           existing = clients.wrap(builder.build());
           client = existing;
@@ -71,10 +73,10 @@ public class HttpPublicCertificateSource implements PublicCertificateSource {
     return existing;
   }
 
-  private SSLContext anchorsOnly() {
+  private SSLContext publicOrPlatform() {
     try {
       SSLContext context = SSLContext.getInstance("TLS");
-      context.init(null, new TrustManager[] {trust.anchorsOnly()}, null);
+      context.init(null, new TrustManager[] {trust.trustManager()}, null);
       return context;
     } catch (Exception e) {
       throw new PublicCertificateException("no TLS context for qits-certificates: " + e, e);

@@ -4,7 +4,8 @@ import java.util.List;
 
 /**
  * qits-certificates' public certificate WITH its key (qits-3258, contract A1): {@code GET
- * https://<env>-qits-certificates:8443/certificates/api/public-certificate} with this component's
+ * https://certificates.qits.<domain>/certificates/api/public-certificate} (qits-certificates' one
+ * TLS port, by its host name; qits-3607) with this component's
  * own {@code qits:system} bearer. The one implementation is {@code HttpPublicCertificateSource};
  * the suite's is {@code FakePublicCertificateSource}.
  */
