@@ -302,7 +302,7 @@
         <dependency>
             <!-- qits-projects' golden masters, for the project and wrapper reads (qits-2659). -->
             <groupId>${project.groupId}</groupId>
-            <artifactId>qits-projects-golden-masters</artifactId>
+            <artifactId>qits-projects-goservice-golden-masters</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
@@ -328,11 +328,6 @@
         <dependency>
             <groupId>${project.groupId}</groupId>
             <artifactId>qits-orchestrator-service-pacts-qits-deployments-service</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>${project.groupId}</groupId>
-            <artifactId>qits-projects-service-pacts-qits-deployments-service</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

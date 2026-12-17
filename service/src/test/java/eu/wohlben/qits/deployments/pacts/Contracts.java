@@ -731,7 +731,7 @@ public final class Contracts {
   // --- qits-projects ---------------------------------------------------------------------------
 
   static final GoldenMasters PROJECTS_MASTERS =
-      GoldenMasters.of("qits-projects-service", "qits-projects");
+      GoldenMasters.of("qits-projects-goservice", "qits-projects");
 
   static final String TWO_PROJECTS = "two projects exist";
 

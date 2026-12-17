@@ -2061,7 +2061,7 @@ README's *Project grants* has the rule. Seven things about it, each easy to undo
   No table: it is a cache of qits-projects' and the git host's answers. `EgressGrantTables.current`
   joins `current()` beside the application rows; the GET door never polls. The seam is
   `ProjectDirectory` (`projectshost/HttpProjectDirectory`: `Contracts.PROJECTS` against
-  `qits-projects-golden-masters`, `two projects exist`/`listProjects`; `Contracts.GITHOST` against
+  `qits-projects-goservice-golden-masters`, `two projects exist`/`listProjects`; `Contracts.GITHOST` against
   `qits-githost-golden-masters` since qits-3387, `a project with a wrapper
   repository`/`listProjectRepositoryRecords`, `a project with repository rows`/`getRepositoryRecord`), the blob is
   `SpecSource.readTextAt` (the readText request, answered with its `Git-Commit-Sha`; the githost
