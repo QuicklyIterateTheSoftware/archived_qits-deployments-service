@@ -317,7 +317,7 @@
                  `pacts/<consumer>_qits-deployments-service.json`, read off the classpath. The
                  pinned jar IS the source of the pact; nothing is copied into this tree. -->
             <groupId>${project.groupId}</groupId>
-            <artifactId>qits-maintenance-service-pacts-qits-deployments-service</artifactId>
+            <artifactId>qits-maintenance-goservice-pacts-qits-deployments-service</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

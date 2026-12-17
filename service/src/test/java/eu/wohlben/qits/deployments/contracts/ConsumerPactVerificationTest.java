@@ -35,10 +35,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
  * a changed pact. {@link ClasspathPactLoader} finds them all.
  *
  * <p><b>Pinned today:</b> qits-artifacts-goservice's pact (its GC plan's pin read),
- * qits-maintenance-service's ({@code DeployedVersions}' pin read), qits-bootstrap-cli's (the
+ * qits-maintenance-goservice's (its deployed-release pin read), qits-bootstrap-cli's (the
  * platform environment's seed and its first release) and qits-orchestrator-service's (the GC's pin
- * and service-client claim reads). The retired Java qits-projects-service's pact is no longer
- * pinned (qits-3398). {@link ClasspathPactLoader#REQUIRED} is true, so a classpath that
+ * and service-client claim reads). The retired Java qits-projects-service's and
+ * qits-maintenance-service's pacts are no longer pinned (qits-3398, qits-4039). {@link ClasspathPactLoader#REQUIRED} is true, so a classpath that
  * lost its pinned pacts fails rather than verifying nothing.
  *
  * <p>Each interaction runs against this {@code @QuarkusTest} application over real HTTP, as the

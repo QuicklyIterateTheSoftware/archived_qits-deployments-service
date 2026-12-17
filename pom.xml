@@ -121,7 +121,7 @@
         <!-- THE CONSUMER PACTS ConsumerPactVerificationTest verifies (qits-1149): one jar per consumer
              that commits `pacts/<consumer>_qits-deployments-service.json`, test scope. Exact pins;
              qits-maintenance bumps each when its consumer releases a changed pact. -->
-        <qits.maintenance-service-pacts-qits-deployments-service.version>2026.1128.191745</qits.maintenance-service-pacts-qits-deployments-service.version>
+        <qits.maintenance-goservice-pacts-qits-deployments-service.version>2026.1217.142150</qits.maintenance-goservice-pacts-qits-deployments-service.version>
         <qits.bootstrap-cli-pacts-qits-deployments-service.version>2026.1205.160033</qits.bootstrap-cli-pacts-qits-deployments-service.version>
         <qits.orchestrator-service-pacts-qits-deployments-service.version>2026.1129.83914</qits.orchestrator-service-pacts-qits-deployments-service.version>
         <qits.platform-access-monorepo-pacts-qits-deployments-service.version>2026.1211.93137</qits.platform-access-monorepo-pacts-qits-deployments-service.version>
@@ -392,8 +392,8 @@
             </dependency>
             <dependency>
                 <groupId>${project.groupId}</groupId>
-                <artifactId>qits-maintenance-service-pacts-qits-deployments-service</artifactId>
-                <version>${qits.maintenance-service-pacts-qits-deployments-service.version}</version>
+                <artifactId>qits-maintenance-goservice-pacts-qits-deployments-service</artifactId>
+                <version>${qits.maintenance-goservice-pacts-qits-deployments-service.version}</version>
             </dependency>
             <dependency>
                 <groupId>${project.groupId}</groupId>
