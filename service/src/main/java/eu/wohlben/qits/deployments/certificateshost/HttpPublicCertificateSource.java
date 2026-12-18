@@ -15,13 +15,16 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
  * qits-certificates' public certificate with its key (qits-3258, contract A1), over the JDK {@link
- * HttpClient}: {@code GET qits.deployments.certificates.url} with this component's own {@code qits}
+ * HttpClient}: {@code GET qits.deployments.certificates.url} — and, for a {@code tls: own}
+ * service (qits-3417), {@code PUT} and {@code DELETE} of {@code
+ * /certificates/api/own-certificates/{application}} on the same host — with this component's own {@code qits}
  * client bearer ({@link GitHostBearer}, a {@code qits:system} JWT whose principal is {@code
  * application:qits-deployments}). qits-certificates' TLS port serves the public certificate once
  * one exists and a platform-CA one for the same host name until then (qits-3607), so its server
@@ -36,6 +39,12 @@ public class HttpPublicCertificateSource implements PublicCertificateSource {
   static final int DETAIL_MAX_CHARS = 200;
 
   private static final ObjectMapper JSON = new ObjectMapper();
+
+  /** The last path segment of the configured public-certificate address. */
+  static final String PUBLIC_CERTIFICATE_SEGMENT = "public-certificate";
+
+  /** The own-set door's collection (qits-3417), beside it. */
+  static final String OWN_CERTIFICATES_SEGMENT = "own-certificates/";
 
   @ConfigProperty(name = "qits.deployments.certificates.url")
   String url;
@@ -85,10 +94,78 @@ public class HttpPublicCertificateSource implements PublicCertificateSource {
 
   @Override
   public Held fetch() {
+    String target = publicCertificateUrl();
+    HttpResponse<String> response =
+        send(HttpRequest.newBuilder(URI.create(target)).GET(), "GET", target);
+    if (response.statusCode() != 200) {
+      throw refused(response, "GET", target);
+    }
+    return parse(response.body());
+  }
+
+  @Override
+  public Held own(String application, List<String> names) {
+    String target = ownCertificateUrl(application);
+    String body;
+    try {
+      body = JSON.writeValueAsString(Map.of("names", names == null ? List.of() : names));
+    } catch (Exception e) {
+      throw new PublicCertificateException("could not write the names for " + application, e);
+    }
+    HttpResponse<String> response =
+        send(
+            HttpRequest.newBuilder(URI.create(target))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(body)),
+            "PUT",
+            target);
+    if (response.statusCode() != 200) {
+      throw refused(response, "PUT", target);
+    }
+    return parse(response.body());
+  }
+
+  @Override
+  public void dropOwn(String application) {
+    String target = ownCertificateUrl(application);
+    HttpResponse<String> response =
+        send(HttpRequest.newBuilder(URI.create(target)).DELETE(), "DELETE", target);
+    if (response.statusCode() != 204 && response.statusCode() != 200) {
+      throw refused(response, "DELETE", target);
+    }
+  }
+
+  private String publicCertificateUrl() {
     if (url == null || url.isBlank()) {
       throw new PublicCertificateException("no address is configured for qits-certificates");
     }
-    String target = url.strip();
+    return url.strip();
+  }
+
+  /**
+   * The own-set door (qits-3417), derived from the configured public-certificate address: the same
+   * scheme, host and port, path {@code /certificates/api/own-certificates/{application}}. The
+   * configured path's {@code public-certificate} segment is replaced, so a prefix in front of it
+   * is kept. Package-private for the test.
+   */
+  String ownCertificateUrl(String application) {
+    if (application == null || !application.matches("[a-z0-9][a-z0-9-]{0,62}")) {
+      throw new PublicCertificateException("not an application name: " + application);
+    }
+    URI configured = URI.create(publicCertificateUrl());
+    String path = configured.getPath() == null ? "" : configured.getPath();
+    int at = path.lastIndexOf(PUBLIC_CERTIFICATE_SEGMENT);
+    String base = at >= 0 ? path.substring(0, at) : "/certificates/api/";
+    return configured.getScheme()
+        + "://"
+        + configured.getRawAuthority()
+        + base
+        + OWN_CERTIFICATES_SEGMENT
+        + application;
+  }
+
+  /** One request with the bearer, the timeout and the JSON accept header. */
+  private HttpResponse<String> send(HttpRequest.Builder request, String method, String target) {
     String token =
         bearer
             .token()
@@ -96,32 +173,39 @@ public class HttpPublicCertificateSource implements PublicCertificateSource {
             .orElseThrow(
                 () ->
                     new PublicCertificateException(
-                        "no machine bearer from the `qits` oidc client to GET " + target + " with"));
-    HttpResponse<String> response;
+                        "no machine bearer from the `qits` oidc client to "
+                            + method
+                            + " "
+                            + target
+                            + " with"));
     try {
-      response =
-          client()
-              .send(
-                  HttpRequest.newBuilder(URI.create(target))
-                      .timeout(Duration.ofSeconds(timeoutSeconds))
-                      .header("Authorization", "Bearer " + token)
-                      .header("Accept", "application/json")
-                      .GET()
-                      .build(),
-                  HttpResponse.BodyHandlers.ofString());
+      return client()
+          .send(
+              request
+                  .timeout(Duration.ofSeconds(timeoutSeconds))
+                  .header("Authorization", "Bearer " + token)
+                  .header("Accept", "application/json")
+                  .build(),
+              HttpResponse.BodyHandlers.ofString());
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
-      throw new PublicCertificateException("interrupted while calling GET " + target, e);
+      throw new PublicCertificateException("interrupted while calling " + method + " " + target, e);
     } catch (Exception e) {
-      throw new PublicCertificateException("could not GET " + target + ": " + e, e);
+      throw new PublicCertificateException("could not " + method + " " + target + ": " + e, e);
     }
-    if (response.statusCode() != 200) {
-      // An error body never carries the key; it is cut short all the same.
-      throw new PublicCertificateException(
-          "qits-certificates answered " + response.statusCode() + " to GET " + target
-              + detailOf(response.body()));
-    }
-    return parse(response.body());
+  }
+
+  private static PublicCertificateException refused(
+      HttpResponse<String> response, String method, String target) {
+    // An error body never carries the key; it is cut short all the same.
+    return new PublicCertificateException(
+        "qits-certificates answered "
+            + response.statusCode()
+            + " to "
+            + method
+            + " "
+            + target
+            + detailOf(response.body()));
   }
 
   /** A1's body as a {@link Held}. Package-private for the test. */

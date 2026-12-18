@@ -34,4 +34,30 @@ class HttpPublicCertificateSourceTest {
             () -> HttpPublicCertificateSource.parse("{\"key\":\"PRIVATE\""));
     assertFalse(refused.getMessage().contains("PRIVATE"), refused.getMessage());
   }
+
+  @Test
+  void theOwnSetDoorSitsBesideThePublicCertificate() {
+    // qits-3417: the same host, port and prefix as the configured A1 address.
+    assertEquals(
+        "https://certificates.qits.wohlben.eu/certificates/api/own-certificates/qits-public",
+        PublicCertificateSources.at(
+                "https://certificates.qits.wohlben.eu/certificates/api/public-certificate", "t")
+            .ownCertificateUrl("qits-public"));
+    assertEquals(
+        "http://127.0.0.1:4711/certificates/api/own-certificates/qits-public",
+        PublicCertificateSources.at("http://127.0.0.1:4711/certificates/api/public-certificate", "t")
+            .ownCertificateUrl("qits-public"));
+  }
+
+  @Test
+  void anApplicationThatIsNoNameIsNeverPutIntoThePath() {
+    HttpPublicCertificateSource source =
+        PublicCertificateSources.at(
+            "https://certificates.qits.wohlben.eu/certificates/api/public-certificate", "t");
+    assertThrows(
+        PublicCertificateSource.PublicCertificateException.class,
+        () -> source.ownCertificateUrl("../anchors"));
+    assertThrows(
+        PublicCertificateSource.PublicCertificateException.class, () -> source.ownCertificateUrl(null));
+  }
 }

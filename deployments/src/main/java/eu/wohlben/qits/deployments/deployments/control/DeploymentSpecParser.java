@@ -53,7 +53,7 @@ import java.util.regex.Pattern;
  * api-docs: /artifacts/q/swagger-ui    # optional; where the browsable API document lives
  * deploy_branches: environment/prod    # RETIRED, accepted and ignored — see below
  * ingress: direct                      # the only value: qits-dns answers the service's VIP
- * tls: wildcard                        # the service serves TLS on 443 with the platform certificate
+ * tls: wildcard                        # the service serves TLS on 443: wildcard | own (its names alone)
  * public_name: true                    # default false; qits-dns writes the host as a public name
  * dns_resolver: true                   # default false; the service IS a resolver, never given --dns
  * takes_over_publishes_from: qits-edge-private   # that application gives up the ports first
@@ -62,8 +62,10 @@ import java.util.regex.Pattern;
  * </pre>
  *
  * <p><b>{@code ingress}, {@code tls} and {@code public_name} are the direct-access keys</b>
- * (qits-3260, qits-3262), read into {@link AccessShape}. {@code ingress: direct} without {@code
- * tls: wildcard} is refused: a name that points at the service must find TLS there.
+ * (qits-3260, qits-3262), read into {@link AccessShape}. {@code ingress: direct} without a {@code
+ * tls} value is refused: a name that points at the service must find TLS there. {@code tls: own}
+ * (qits-3417) hands the service a certificate for its own served names instead of the shared
+ * wildcard, and is refused for qits-certificates, which must keep the wildcard for the cold boot.
  *
  * <p><b>{@code application} is what this repository deploys AS, and it decouples the deployed
  * identity from the repository's name.</b> Absent — which is every file that exists today — the
@@ -497,10 +499,23 @@ public final class DeploymentSpecParser {
   /** Who routes the service's names (qits-3260). See {@link AccessShape}. */
   private static final String INGRESS = "ingress";
 
-  /** The service serves TLS itself (qits-3260). The one value is {@link #TLS_WILDCARD}. */
+  /**
+   * The service serves TLS itself (qits-3260): {@link #TLS_WILDCARD}, the shared certificate, or
+   * {@link #TLS_OWN}, one for its own served names alone (qits-3417).
+   */
   private static final String TLS = "tls";
 
   private static final String TLS_WILDCARD = "wildcard";
+
+  private static final String TLS_OWN = "own";
+
+  /**
+   * The names qits-certificates deploys as, or did (qits-3417): it serves its own fallback leaf
+   * until a certificate exists, so it must stay on the wildcard for the cold boot to work. {@code
+   * DeployService} asks {@link #checkTls} with the configured name too.
+   */
+  static final Set<String> CERTIFICATES_APPLICATIONS =
+      Set.of("qits-certificates", "qits-certificates-goservice");
 
   /** qits-dns writes the service's host as a public name (qits-3262). */
   private static final String PUBLIC_NAME = "public_name";
@@ -511,7 +526,7 @@ public final class DeploymentSpecParser {
   /** The application whose published ports this one takes over (qits-3259). */
   private static final String TAKES_OVER_PUBLISHES_FROM = "takes_over_publishes_from";
 
-  /** How a {@code tls: wildcard} service takes a new certificate (qits-3258). */
+  /** How a {@code tls} service takes a new certificate (qits-3258). */
   private static final String CERTIFICATE_RELOAD = "certificate_reload";
 
   /**
@@ -774,7 +789,8 @@ public final class DeploymentSpecParser {
     List<NavigationEntry> navigationEntries = List.of();
     String apiDocs = null;
     AccessShape.Ingress ingress = AccessShape.Ingress.UNSET;
-    boolean tlsWildcard = false;
+    AccessShape.Tls tls = AccessShape.Tls.NONE;
+    int tlsLine = 0;
     boolean publicName = false;
     boolean dnsResolver = false;
     String takesOverPublishesFrom = null;
@@ -846,7 +862,10 @@ public final class DeploymentSpecParser {
           ingress = ingress(value, source, lineNumber);
           ingressLine = lineNumber;
         }
-        case TLS -> tlsWildcard = tls(value, source, lineNumber);
+        case TLS -> {
+          tls = tls(value, source, lineNumber);
+          tlsLine = lineNumber;
+        }
         case PUBLIC_NAME -> publicName = bool(key, value, source, lineNumber);
         case DNS_RESOLVER -> dnsResolver = bool(key, value, source, lineNumber);
         case CERTIFICATE_RELOAD -> {
@@ -956,29 +975,37 @@ public final class DeploymentSpecParser {
       }
     }
 
-    if (ingress == AccessShape.Ingress.DIRECT && !tlsWildcard) {
+    if (ingress == AccessShape.Ingress.DIRECT && tls == AccessShape.Tls.NONE) {
       throw error(
           source,
           ingressLine,
           "`"
               + INGRESS
-              + ": direct` needs `"
+              + ": direct` needs a `"
               + TLS
-              + ": "
+              + "` value, `"
               + TLS_WILDCARD
+              + "` or `"
+              + TLS_OWN
               + "` — clients then reach the service itself, and it must serve TLS (qits-3260)");
     }
-    if (certificateReloadLine > 0 && !tlsWildcard) {
+    if (certificateReloadLine > 0 && tls == AccessShape.Tls.NONE) {
       throw error(
           source,
           certificateReloadLine,
           "`"
               + CERTIFICATE_RELOAD
-              + "` needs `"
+              + "` needs a `"
               + TLS
-              + ": "
+              + "` value, `"
               + TLS_WILDCARD
-              + "` — only such a service is handed the certificate (qits-3258)");
+              + "` or `"
+              + TLS_OWN
+              + "` — only such a service is handed a certificate (qits-3258)");
+    }
+    if (tls == AccessShape.Tls.OWN
+        && (isCertificatesName(application) || isCertificatesName(renamedFrom))) {
+      throw error(source, tlsLine, ownRefusedFor(application != null ? application : renamedFrom));
     }
     if (exposure == DeploymentDriver.Exposure.ISOLATED) {
       // On no overlay network (qits-3523): nothing in the platform reaches it and it reaches
@@ -1182,7 +1209,8 @@ public final class DeploymentSpecParser {
         variants,
         imageDefaults,
         new DeploymentDriver.InheritedSettings(null, inheritSettings),
-        new AccessShape(ingress, tlsWildcard, publicName, dnsResolver, takesOverPublishesFrom)
+        new AccessShape(ingress, false, publicName, dnsResolver, takesOverPublishesFrom)
+            .withTls(tls)
             .withCertificateReload(certificateReload)
             .withTakesHostFrom(takesHostFrom));
   }
@@ -2662,6 +2690,10 @@ public final class DeploymentSpecParser {
               + TLS
               + ": "
               + TLS_WILDCARD
+              + "` or `"
+              + TLS
+              + ": "
+              + TLS_OWN
               + "`, or drop the line");
     }
     AccessShape.Ingress parsed = value.isBlank() ? null : AccessShape.Ingress.of(value);
@@ -2671,12 +2703,58 @@ public final class DeploymentSpecParser {
     return parsed;
   }
 
-  /** {@code tls}: {@code wildcard}, the one certificate the deployer hands out today. */
-  private static boolean tls(String value, String source, int line) {
-    if (!TLS_WILDCARD.equals(value)) {
-      throw error(source, line, "`" + TLS + "` must be `" + TLS_WILDCARD + "`, got: " + value);
+  /**
+   * {@code tls}: {@code wildcard}, the shared certificate, or {@code own}, one for the service's own
+   * served names alone (qits-3417).
+   */
+  private static AccessShape.Tls tls(String value, String source, int line) {
+    AccessShape.Tls parsed = value == null || value.isBlank() ? null : AccessShape.Tls.of(value);
+    if (parsed == null || parsed == AccessShape.Tls.NONE) {
+      throw error(
+          source,
+          line,
+          "`" + TLS + "` must be `" + TLS_WILDCARD + "` or `" + TLS_OWN + "`, got: " + value);
     }
-    return true;
+    return parsed;
+  }
+
+  /**
+   * Refuses {@code tls: own} for qits-certificates (qits-3417), by the application name the
+   * deployer resolved: the file may name none of its own, so the parser alone cannot always tell.
+   * {@code certificatesApplication} is the configured name ({@code
+   * qits.deployments.certificates.application}); the names in {@link #CERTIFICATES_APPLICATIONS}
+   * are refused too.
+   */
+  public static void checkTls(
+      DeploymentSpec spec, String application, String certificatesApplication, String source) {
+    if (spec == null || spec.access() == null || !spec.access().ownCertificate()) {
+      return;
+    }
+    if (isCertificatesName(application)
+        || (application != null
+            && certificatesApplication != null
+            && application.equals(certificatesApplication.strip()))) {
+      throw new SpecException(source + ": " + ownRefusedFor(application));
+    }
+  }
+
+  /** Null-safe: {@code Set.of} throws on {@code contains(null)}. */
+  private static boolean isCertificatesName(String name) {
+    return name != null && CERTIFICATES_APPLICATIONS.contains(name.strip());
+  }
+
+  private static String ownRefusedFor(String application) {
+    return "`"
+        + TLS
+        + ": "
+        + TLS_OWN
+        + "` is refused for "
+        + application
+        + ": qits-certificates must stay on `"
+        + TLS
+        + ": "
+        + TLS_WILDCARD
+        + "`, which it serves itself before any certificate exists (the cold boot, qits-3417)";
   }
 
   private static boolean bool(String key, String value, String source, int line) {

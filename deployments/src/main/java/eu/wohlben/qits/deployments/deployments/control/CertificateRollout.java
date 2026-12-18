@@ -39,6 +39,12 @@ import org.jboss.logging.Logger;
  *       fetches for all its restart services under its own principal, so the serial decides.
  * </ul>
  *
+ * <p><b>Each serial belongs to one set</b> (qits-3417), the events' {@code set}: {@code wildcard} —
+ * and an event without one — reaches only services labelled {@code tls=wildcard} (a {@code tls=own}
+ * service is never touched by it); {@code <application>} reaches only the {@code tls=own} services
+ * of that application. Both kinds hold one generation, so a new serial of their set redeploys
+ * them unless they are labelled {@code certificate-reload=memory}.
+ *
  * <p>One redeploy per service and target serial: a second event for the same pair within {@link
  * #DEDUPE} queues nothing. A redeploy that cannot be queued is a WARN; the next event or the daily
  * {@code CertificateExpiring} tries again. Never throws.
@@ -51,30 +57,70 @@ public class CertificateRollout {
   /** How long one queued redeploy stands for its service and serial. */
   static final Duration DEDUPE = Duration.ofMinutes(30);
 
-  /** {@code CertificateIssued}, as read off the bus (a local copy of qits-certificates' E1). */
+  /** The set every serial belonged to before qits-3417, and the one an event without a set names. */
+  public static final String WILDCARD_SET = "wildcard";
+
+  /**
+   * {@code CertificateIssued}, as read off the bus (a local copy of qits-certificates' E1).
+   *
+   * @param set {@code wildcard} or the application whose own set it is (qits-3417); null reads as
+   *     {@code wildcard}
+   */
   public record Issued(
       String serial,
       String previousSerial,
       List<String> names,
       List<String> addedNames,
       List<String> removedNames,
-      Boolean staging) {
+      Boolean staging,
+      String set) {
     public Issued {
       names = names == null ? List.of() : List.copyOf(names);
       addedNames = addedNames == null ? List.of() : List.copyOf(addedNames);
       removedNames = removedNames == null ? List.of() : List.copyOf(removedNames);
+      set = setOf(set);
+    }
+
+    /** A wildcard serial, as every event before qits-3417. */
+    public Issued(
+        String serial,
+        String previousSerial,
+        List<String> names,
+        List<String> addedNames,
+        List<String> removedNames,
+        Boolean staging) {
+      this(serial, previousSerial, names, addedNames, removedNames, staging, null);
     }
   }
 
-  /** {@code CertificateExpiring} (E2): {@code serial} expires, {@code currentSerial} is current. */
-  public record Expiring(String holder, String serial, String currentSerial) {}
+  /**
+   * {@code CertificateExpiring} (E2): {@code serial} expires, {@code currentSerial} is current.
+   *
+   * @param set as {@link Issued#set}
+   */
+  public record Expiring(String holder, String serial, String currentSerial, String set) {
+    public Expiring {
+      set = setOf(set);
+    }
 
-  /** One restart service, as its labels say. */
+    /** A wildcard serial, as every event before qits-3417. */
+    public Expiring(String holder, String serial, String currentSerial) {
+      this(holder, serial, currentSerial, null);
+    }
+  }
+
+  /** An event's {@code set}: blank or absent is {@link #WILDCARD_SET}. */
+  static String setOf(String set) {
+    return set == null || set.isBlank() ? WILDCARD_SET : set.strip();
+  }
+
   /**
    * One service a certificate may be rolled out to.
    *
-   * @param pinned it holds one generation (every {@code tls: wildcard} service: a swarm secret
-   *     never changes inside a running task): only a new task sees a new certificate
+   * @param pinned it holds one generation (every {@code tls} service: a swarm secret never changes
+   *     inside a running task): only a new task sees a new certificate
+   * @param set the set whose serials reach it (qits-3417): {@code wildcard}, or its application
+   *     for a {@code tls=own} service
    */
   record Target(
       String service,
@@ -83,7 +129,8 @@ public class CertificateRollout {
       String serial,
       List<String> hosts,
       boolean restart,
-      boolean pinned) {}
+      boolean pinned,
+      String set) {}
 
   /** How a redeploy is queued: {@link DatabaseMoves#queueRedeployOfLive}; swapped by the suite. */
   interface Queue {
@@ -118,7 +165,7 @@ public class CertificateRollout {
     Set<String> previous = new HashSet<>(event.names());
     event.addedNames().forEach(previous::remove);
     previous.addAll(event.removedNames());
-    for (Target target : targets()) {
+    for (Target target : targets(event.set())) {
       if (Serials.same(event.serial(), target.serial())) {
         continue;
       }
@@ -159,7 +206,7 @@ public class CertificateRollout {
         || Serials.same(event.serial(), event.currentSerial())) {
       return;
     }
-    for (Target target : targets()) {
+    for (Target target : targets(event.set())) {
       if (Serials.same(event.serial(), target.serial())) {
         redeploy(
             target,
@@ -193,9 +240,15 @@ public class CertificateRollout {
     }
   }
 
+  /** The targets a serial of {@code set} reaches (qits-3417): see {@link Target#set}. */
+  List<Target> targets(String set) {
+    String wanted = setOf(set);
+    return targets().stream().filter(target -> target.set().equals(wanted)).toList();
+  }
+
   /**
-   * Every live {@code tls: wildcard} service the deployer redeploys for a certificate: labelled
-   * {@code restart} or not labelled. One labelled {@code memory} reloads it itself.
+   * Every live {@code tls} service the deployer redeploys for a certificate: labelled {@code
+   * restart} or not labelled. One labelled {@code memory} reloads it itself.
    */
   List<Target> targets() {
     Optional<List<DeploymentDriver.LabelledService>> services;
@@ -219,7 +272,8 @@ public class CertificateRollout {
       // The certificate is two swarm secrets, which never change inside a running task, so every
       // `tls: wildcard` service holds one generation (qits-3261). One deployed without a
       // certificate, at a cold boot, is redeployed with the first one issued.
-      boolean pinned = "wildcard".equals(service.label(DeploymentDriver.TLS_LABEL));
+      AccessShape.Tls tls = AccessShape.Tls.of(service.label(DeploymentDriver.TLS_LABEL));
+      boolean pinned = tls == AccessShape.Tls.WILDCARD || tls == AccessShape.Tls.OWN;
       if (!restart && !pinned) {
         continue;
       }
@@ -228,6 +282,8 @@ public class CertificateRollout {
       if (blank(application) || blank(environment)) {
         continue;
       }
+      // A `tls=own` service takes only its own set's serials; everything else the wildcard's.
+      String set = tls == AccessShape.Tls.OWN ? application.strip() : WILDCARD_SET;
       String hosts = service.label(DeploymentDriver.SERVED_HOSTS_LABEL);
       targets.add(
           new Target(
@@ -239,7 +295,8 @@ public class CertificateRollout {
                   ? List.of()
                   : Arrays.stream(hosts.split(",")).map(String::strip).filter(h -> !h.isEmpty()).toList(),
               restart,
-              pinned));
+              pinned,
+              set));
     }
     return targets;
   }

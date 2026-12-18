@@ -10,9 +10,11 @@ package eu.wohlben.qits.deployments.deployments.control;
  *       own VIP (qits-3260). It travels as the swarm label {@code qits.platform.deployments.ingress}
  *       and as {@code DeploymentActive.ingress}. {@link Ingress#UNSET}: the key is absent, and both
  *       are absent too. {@code edge} is refused since the edges are retired (qits-3261).
- *   <li>{@code tlsWildcard} — {@code tls: wildcard}: the service serves TLS on 443 itself. The
- *       deployer mounts the platform certificate read-only at {@code /run/qits/tls} and sets {@code
- *       QITS_TLS_CERT_FILE} and {@code QITS_TLS_KEY_FILE}. {@code ingress: direct} needs it.
+ *   <li>{@code tls} — {@code tls: wildcard} or {@code tls: own} ({@link Tls}): the service serves
+ *       TLS on 443 itself, with a certificate the deployer hands it as swarm secrets (qits-3261):
+ *       the shared wildcard, or one for its own served names alone (qits-3417). {@code ingress:
+ *       direct} and {@code certificate_reload} need one of the two. {@link #servesTls()} is true
+ *       for both.
  *   <li>{@code publicName} — {@code public_name: true}: qits-dns writes this service's host as a
  *       public name (qits-public, qits-3262). Label {@code qits.platform.deployments.public-name}
  *       and {@code DeploymentActive.publicName}, both absent when false.
@@ -22,7 +24,7 @@ package eu.wohlben.qits.deployments.deployments.control;
  *   <li>{@code takesOverPublishesFrom} — {@code takes_over_publishes_from: <application>}: before
  *       this service gets its published ports, that application gives them up (qits-3259).
  *   <li>{@code certificateReload} — {@code certificate_reload: memory|restart} (qits-3258), only
- *       beside {@code tls: wildcard}: how the service takes a new public certificate. {@code memory}:
+ *       beside a {@code tls} value: how the service takes a new public certificate. {@code memory}:
  *       it fetches and swaps it itself, and the deployer never redeploys it for one. {@code restart},
  *       and the key absent ({@link CertificateReload#UNSET}): the deployer redeploys it with the new
  *       certificate.
@@ -34,7 +36,7 @@ package eu.wohlben.qits.deployments.deployments.control;
  *       back to it. An update adds such a port the service declares and lacks, and removes such a
  *       port it no longer declares (qits-3259): a plain update never touches published ports.
  *   <li>{@code servedHosts} — not a key: the full host names the service serves, which a {@code
- *       tls: wildcard} service is told as {@code QITS_SERVED_HOSTS} (qits-3258).
+ *       tls} service is told as {@code QITS_SERVED_HOSTS} (qits-3258).
  *   <li>{@code publicClaimTable} — not a key: the public claim table of the service's environment,
  *       as JSON, for a {@code public_name} service (qits-3523). It is handed over as {@code
  *       QITS_PUBLIC_CLAIM_TABLE}. Null when there is none to hand: the service keeps the one it has.
@@ -46,7 +48,7 @@ package eu.wohlben.qits.deployments.deployments.control;
  */
 public record AccessShape(
     Ingress ingress,
-    boolean tlsWildcard,
+    Tls tls,
     boolean publicName,
     boolean dnsResolver,
     String takesOverPublishesFrom,
@@ -60,7 +62,7 @@ public record AccessShape(
   /** A file that names none of the keys. */
   public static final AccessShape NONE = new AccessShape(Ingress.UNSET, false, false, false, null);
 
-  /** The file's keys alone: no port yielded. */
+  /** The file's keys alone: no port yielded. {@code tlsWildcard} true is {@code tls: wildcard}. */
   public AccessShape(
       Ingress ingress,
       boolean tlsWildcard,
@@ -80,7 +82,7 @@ public record AccessShape(
       java.util.Set<String> yieldedPorts) {
     this(
         ingress,
-        tlsWildcard,
+        Tls.of(tlsWildcard),
         publicName,
         dnsResolver,
         takesOverPublishesFrom,
@@ -97,6 +99,7 @@ public record AccessShape(
     heldPorts = heldPorts == null ? java.util.Set.of() : java.util.Set.copyOf(heldPorts);
     servedHosts = servedHosts == null ? java.util.List.of() : java.util.List.copyOf(servedHosts);
     ingress = ingress == null ? Ingress.UNSET : ingress;
+    tls = tls == null ? Tls.NONE : tls;
     certificateReload = certificateReload == null ? CertificateReload.UNSET : certificateReload;
     takesOverPublishesFrom =
         takesOverPublishesFrom == null || takesOverPublishesFrom.isBlank()
@@ -105,14 +108,33 @@ public record AccessShape(
     takesHostFrom = takesHostFrom == null || takesHostFrom.isBlank() ? null : takesHostFrom.strip();
   }
 
+  /**
+   * Whether the service serves TLS itself and is handed a certificate: {@code tls: wildcard} or
+   * {@code tls: own}. Everything about TLS but WHICH certificate asks this.
+   */
+  public boolean servesTls() {
+    return tls != Tls.NONE;
+  }
+
+  /** {@code tls: own} (qits-3417): a certificate for the service's own served names alone. */
+  public boolean ownCertificate() {
+    return tls == Tls.OWN;
+  }
+
   /** Whether the deployer redeploys this service for a new certificate (qits-3258). */
   public boolean restartsForCertificate() {
-    return tlsWildcard && certificateReload == CertificateReload.RESTART;
+    return servesTls() && certificateReload == CertificateReload.RESTART;
   }
 
   /** Whether the service swaps a new certificate itself, so it is never redeployed for one. */
   public boolean reloadsInMemory() {
-    return tlsWildcard && certificateReload == CertificateReload.MEMORY;
+    return servesTls() && certificateReload == CertificateReload.MEMORY;
+  }
+
+  public AccessShape withTls(Tls value) {
+    return new AccessShape(
+        ingress, value, publicName, dnsResolver, takesOverPublishesFrom, yieldedPorts,
+        certificateReload, heldPorts, servedHosts, publicClaimTable, takesHostFrom);
   }
 
   /** {@code ingress} as {@code DeploymentActive} carries it: null when unset. */
@@ -127,53 +149,95 @@ public record AccessShape(
 
   public AccessShape withDnsResolver(boolean value) {
     return new AccessShape(
-        ingress, tlsWildcard, publicName, value, takesOverPublishesFrom, yieldedPorts,
+        ingress, tls, publicName, value, takesOverPublishesFrom, yieldedPorts,
         certificateReload, heldPorts, servedHosts, publicClaimTable, takesHostFrom);
   }
 
   public AccessShape withTakesOverPublishesFrom(String application) {
     return new AccessShape(
-        ingress, tlsWildcard, publicName, dnsResolver, application, yieldedPorts,
+        ingress, tls, publicName, dnsResolver, application, yieldedPorts,
         certificateReload, heldPorts, servedHosts, publicClaimTable, takesHostFrom);
   }
 
   public AccessShape withYieldedPorts(java.util.Set<String> ports) {
     return new AccessShape(
-        ingress, tlsWildcard, publicName, dnsResolver, takesOverPublishesFrom, ports,
+        ingress, tls, publicName, dnsResolver, takesOverPublishesFrom, ports,
         certificateReload, heldPorts, servedHosts, publicClaimTable, takesHostFrom);
   }
 
   public AccessShape withCertificateReload(CertificateReload value) {
     return new AccessShape(
-        ingress, tlsWildcard, publicName, dnsResolver, takesOverPublishesFrom, yieldedPorts,
+        ingress, tls, publicName, dnsResolver, takesOverPublishesFrom, yieldedPorts,
         value, heldPorts, servedHosts, publicClaimTable, takesHostFrom);
   }
 
   public AccessShape withHeldPorts(java.util.Set<String> ports) {
     return new AccessShape(
-        ingress, tlsWildcard, publicName, dnsResolver, takesOverPublishesFrom, yieldedPorts,
+        ingress, tls, publicName, dnsResolver, takesOverPublishesFrom, yieldedPorts,
         certificateReload, ports, servedHosts, publicClaimTable, takesHostFrom);
   }
 
   public AccessShape withServedHosts(java.util.List<String> hosts) {
     return new AccessShape(
-        ingress, tlsWildcard, publicName, dnsResolver, takesOverPublishesFrom, yieldedPorts,
+        ingress, tls, publicName, dnsResolver, takesOverPublishesFrom, yieldedPorts,
         certificateReload, heldPorts, hosts, publicClaimTable, takesHostFrom);
   }
 
   public AccessShape withPublicClaimTable(String table) {
     return new AccessShape(
-        ingress, tlsWildcard, publicName, dnsResolver, takesOverPublishesFrom, yieldedPorts,
+        ingress, tls, publicName, dnsResolver, takesOverPublishesFrom, yieldedPorts,
         certificateReload, heldPorts, servedHosts, table, takesHostFrom);
   }
 
   public AccessShape withTakesHostFrom(String application) {
     return new AccessShape(
-        ingress, tlsWildcard, publicName, dnsResolver, takesOverPublishesFrom, yieldedPorts,
+        ingress, tls, publicName, dnsResolver, takesOverPublishesFrom, yieldedPorts,
         certificateReload, heldPorts, servedHosts, publicClaimTable, application);
   }
 
-  /** How a {@code tls: wildcard} service takes a new public certificate (qits-3258). */
+  /**
+   * Which certificate a service is handed (qits-3260, qits-3417), as the {@code tls} key and the
+   * {@link DeploymentDriver#TLS_LABEL} spell it.
+   */
+  public enum Tls {
+    /** The key is absent: no certificate, no TLS of its own. */
+    NONE(null),
+    /** The shared public certificate, {@code <domain>} and its wildcards. */
+    WILDCARD("wildcard"),
+    /** A certificate for the service's own served names alone, registered by the deployer. */
+    OWN("own");
+
+    private final String wire;
+
+    Tls(String wire) {
+      this.wire = wire;
+    }
+
+    /** The key's and the label's spelling; null for {@link #NONE}. */
+    public String wire() {
+      return wire;
+    }
+
+    /** The value a spelling names: null and blank are {@link #NONE}, an unknown word is null. */
+    public static Tls of(String value) {
+      if (value == null || value.isBlank()) {
+        return NONE;
+      }
+      for (Tls candidate : values()) {
+        if (candidate.wire != null && candidate.wire.equals(value.strip())) {
+          return candidate;
+        }
+      }
+      return null;
+    }
+
+    /** The boolean spelling the older constructors take: true is {@link #WILDCARD}. */
+    static Tls of(boolean wildcard) {
+      return wildcard ? WILDCARD : NONE;
+    }
+  }
+
+  /** How a {@code tls} service takes a new public certificate (qits-3258). */
   public enum CertificateReload {
     MEMORY("memory"),
     RESTART("restart"),

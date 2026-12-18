@@ -36,7 +36,11 @@ public class PdCertificateSubscriber implements QitsDurableEventListener {
   /** This consumer's storage key. Never change it: a new value is a new consumer. */
   static final String CONSUMER_ID = "pd-certificate-rollout";
 
-  /** E1, as qits-certificates publishes it; unknown fields are ignored. */
+  /**
+   * E1, as qits-certificates publishes it; unknown fields are ignored. {@code set} (qits-3417) is
+   * {@code wildcard} or the application whose own set the serial belongs to; absent is {@code
+   * wildcard}.
+   */
   public record CertificateIssuedPayload(
       String kind,
       String serial,
@@ -47,11 +51,17 @@ public class PdCertificateSubscriber implements QitsDurableEventListener {
       String notBefore,
       String notAfter,
       Boolean staging,
-      String source) {}
+      String source,
+      String set) {}
 
-  /** E2, as qits-certificates publishes it. */
+  /** E2, as qits-certificates publishes it; {@code set} as in E1. */
   public record CertificateExpiringPayload(
-      String kind, String holder, String serial, String notAfter, String currentSerial) {}
+      String kind,
+      String holder,
+      String serial,
+      String notAfter,
+      String currentSerial,
+      String set) {}
 
   @Inject CertificateRollout rollout;
 
@@ -86,7 +96,8 @@ public class PdCertificateSubscriber implements QitsDurableEventListener {
                 issued.names(),
                 issued.addedNames(),
                 issued.removedNames(),
-                issued.staging());
+                issued.staging(),
+                issued.set());
         QuarkusTransaction.suspendingExisting().run(() -> rollout.issued(event));
       } else if (EXPIRING.equals(frame.name())) {
         CertificateExpiringPayload expiring =
@@ -96,7 +107,7 @@ public class PdCertificateSubscriber implements QitsDurableEventListener {
         }
         CertificateRollout.Expiring event =
             new CertificateRollout.Expiring(
-                expiring.holder(), expiring.serial(), expiring.currentSerial());
+                expiring.holder(), expiring.serial(), expiring.currentSerial(), expiring.set());
         QuarkusTransaction.suspendingExisting().run(() -> rollout.expiring(event));
       }
     } catch (RuntimeException e) {

@@ -94,13 +94,13 @@ inherit_settings: QITS_EDGE_ACME_EMAIL   # variant file only: the main applicati
 routes: /artifacts,/artifacts/api    # optional public path prefixes, ordered
 upstream_port: 8080                  # default; target port behind every declared route
 navigation: Artifacts:3              # optional label:positive-position for the first route
-ingress: direct                      # the only value: qits-dns answers its names with its own VIP; needs tls: wildcard
-tls: wildcard                        # the service serves TLS itself: the certificate as swarm secrets
+ingress: direct                      # the only value: qits-dns answers its names with its own VIP; needs a tls value
+tls: wildcard                        # the service serves TLS itself, as swarm secrets: wildcard | own (its names alone)
 public_name: true                    # qits-public only: qits-dns writes its host as a public name
 dns_resolver: true                   # the service IS a resolver (qits-dns): never handed --dns
 takes_over_publishes_from: qits-edge-private   # that application gives up these ports first
 takes_host_from: qits-artifacts      # direct only: may claim that application's host beside it
-certificate_reload: restart          # needs tls: wildcard; memory: the service reloads it itself; absent: as restart
+certificate_reload: restart          # needs a tls value; memory: the service reloads it itself; absent: as restart
 ```
 
 **The direct-access keys** (qits-3256 .. qits-3262). Each is absent in every file before them, and
@@ -108,7 +108,7 @@ then nothing changes.
 
 - `ingress: direct` travels as the label `qits.platform.deployments.ingress` and as
   `DeploymentActive.ingress`. Without the key both are absent, and qits-dns answers no name with
-  the service. `direct` without `tls: wildcard` is refused. `ingress: edge` is refused too: the
+  the service. `direct` without a `tls` value is refused. `ingress: edge` is refused too: the
   edges are retired (qits-3261). No repository declares it.
 - `tls: wildcard` hands the service the public certificate from qits-certificates (below) and
   labels it `qits.platform.deployments.tls=wildcard`. No volume is mounted (qits-3261). An update
@@ -117,6 +117,29 @@ then nothing changes.
   one generation:** a swarm secret never changes inside a running task, so on each
   `CertificateIssued` with a new serial every `tls: wildcard` service is redeployed (at most once
   per serial in 30 minutes), one with no certificate included.
+- `tls: own` (qits-3417) hands the service a certificate for **its own host names alone** instead
+  of the shared wildcard key, and labels it `qits.platform.deployments.tls=own`. Everything else is
+  as for `wildcard`: the secrets, `QITS_SERVED_HOSTS`, `ingress: direct`, `certificate_reload`, the
+  health probe. Each deployment registers the names it states as `QITS_SERVED_HOSTS` with
+  qits-certificates — `PUT /certificates/api/own-certificates/<application>` with `{"names":[…]}`,
+  same host and bearer as A1, idempotent — and is handed the pair it answers: the temporary
+  platform-CA pair until Let's Encrypt has issued for the set. **There is no case that goes on
+  without one**: a refused or failed registration (or no `host:` to name) fails the deployment
+  before anything stops. A restore registers again and else keeps what the service holds. The
+  parser refuses `tls: own` for qits-certificates (by `application:` or `renamed_from:`, and the
+  deployer again by `qits.deployments.certificates.application`): it must stay on the wildcard,
+  which it serves itself at a cold boot. **Leaving `tls: own`**: once a deployment that is not
+  `tls: own` goes live and the service it replaced was labelled `tls=own`, the deployer `DELETE`s
+  the set; so does a retirement of a `tls=own` service, and a decommission (204 when there is
+  none). The set is per application, so it is kept while a live service of the application in
+  another environment still says `tls=own`. A failed `DELETE` is a WARN, never fails anything, and
+  is tried again on the application's next successful deployment (remembered in memory; a leftover
+  set costs qits-certificates renewals and grants nothing).
+- **Which serials reach which service** (qits-3417): `CertificateIssued` and `CertificateExpiring`
+  carry `set` — `wildcard` (also when absent) or the application whose own set it is. A wildcard
+  serial reaches only services labelled `tls=wildcard`, never a `tls=own` one; an own serial reaches
+  only the `tls=own` services whose `app-name` label is the set. Both hold one generation and are
+  redeployed on a new serial of their set, unless labelled `certificate-reload=memory`.
 - **The public certificate** (qits-3258). A `tls: wildcard` service is also handed the wildcard
   certificate from qits-certificates (`qits.deployments.certificates.url`, A1, with the deployer's
   `qits:system` bearer) **as two swarm secrets**, never as variables: `qits-tls-<serial>-crt|key`,
@@ -137,7 +160,7 @@ then nothing changes.
     no certificate, no `QITS_TLS_*` variables and so no TLS. It is redeployed with the first
     certificate issued. If the services cannot be listed, this case does not apply.
   - **A restore** after a failed deployment keeps the certificate the service holds.
-- `certificate_reload: restart` (needs `tls: wildcard`) is for a service that cannot reload the
+- `certificate_reload: restart` (needs a `tls` value) is for a service that cannot reload the
   certificate itself. It is labelled `qits.platform.deployments.certificate-reload=restart`, with
   `certificate-serial` and `served-hosts`. On `CertificateIssued` (not staging) such a service is
   redeployed when the new certificate covers a name it serves that its own did not; on

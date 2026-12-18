@@ -931,7 +931,7 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
    */
   CertificateSecrets withCertificateSecrets(ServiceSpec spec) {
     ResourceBinding binding = certificateBinding(spec);
-    if (binding == null || !spec.access().tlsWildcard()) {
+    if (binding == null || !spec.access().servesTls()) {
       return new CertificateSecrets(binding == null ? spec : withoutCertificate(spec), null);
     }
     String serial = certificateSerial(spec);
@@ -1003,7 +1003,7 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
   /** The {@code --secret}/{@code --secret-add} spellings of the two secrets of {@code spec}. */
   List<String> certificateSecretSpellings(ServiceSpec spec) {
     String serial = certificateSerial(spec);
-    if (!spec.access().tlsWildcard() || certificateBinding(spec) == null || serial == null) {
+    if (!spec.access().servesTls() || certificateBinding(spec) == null || serial == null) {
       return List.of();
     }
     String options = secretOptions();
@@ -1076,7 +1076,7 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
   private List<String> withSecretDelta(List<String> argv, ServiceSpec spec, String name) {
     List<String> wanted = certificateSecretSpellings(spec);
     List<String> live;
-    if (!spec.access().tlsWildcard() && wanted.isEmpty()) {
+    if (!spec.access().servesTls() && wanted.isEmpty()) {
       // Asked only of a service that may still hold them: one that had the key before.
       live = liveSecrets(name).orElse(List.of());
     } else {
@@ -4842,7 +4842,7 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
    * row switching TLS off — the LAST entry of that key, the one the container gets.
    */
   static boolean probesTls(ServiceSpec spec, List<String> env) {
-    if (!spec.access().tlsWildcard()
+    if (!spec.access().servesTls()
         || certificateBinding(spec) == null
         || spec.access().servedHosts().isEmpty()) {
       return false;
@@ -4995,8 +4995,9 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
     if (spec.access().ingressWire() != null) {
       labels.add(INGRESS_LABEL + "=" + spec.access().ingressWire());
     }
-    if (spec.access().tlsWildcard()) {
-      labels.add(TLS_LABEL + "=wildcard");
+    if (spec.access().servesTls()) {
+      // `wildcard` or `own` (qits-3417): which serials CertificateRollout rolls out to it.
+      labels.add(TLS_LABEL + "=" + spec.access().tls().wire());
     }
     if (spec.access().publicName()) {
       labels.add(PUBLIC_NAME_LABEL + "=true");
@@ -5010,11 +5011,11 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
     } else if (spec.access().reloadsInMemory()) {
       labels.add(CERTIFICATE_RELOAD_LABEL + "=memory");
     }
-    if (spec.access().tlsWildcard() && !spec.access().servedHosts().isEmpty()) {
+    if (spec.access().servesTls() && !spec.access().servedHosts().isEmpty()) {
       labels.add(SERVED_HOSTS_LABEL + "=" + String.join(",", spec.access().servedHosts()));
     }
     String serial = certificateSerial(spec);
-    if (spec.access().tlsWildcard() && serial != null) {
+    if (spec.access().servesTls() && serial != null) {
       labels.add(CERTIFICATE_SERIAL_LABEL + "=" + serial);
     }
     // The claim table handed out (qits-3523): what PublicNameRollout compares. Kept when this
@@ -5088,7 +5089,7 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
     if (spec.access().ingressWire() == null) {
       absent.add(INGRESS_LABEL);
     }
-    if (!spec.access().tlsWildcard()) {
+    if (!spec.access().servesTls()) {
       absent.add(TLS_LABEL);
     }
     if (!spec.access().publicName()) {
@@ -5102,12 +5103,12 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
     if (spec.access().takesHostFrom() == null) {
       absent.add(TAKES_HOST_FROM_LABEL);
     }
-    if (!spec.access().tlsWildcard() || spec.access().servedHosts().isEmpty()) {
+    if (!spec.access().servesTls() || spec.access().servedHosts().isEmpty()) {
       absent.add(SERVED_HOSTS_LABEL);
     }
     // The serial stays when a deployment could not fetch a certificate: the service keeps the
     // one it carries, and the label says which.
-    if (!spec.access().tlsWildcard()) {
+    if (!spec.access().servesTls()) {
       absent.add(CERTIFICATE_SERIAL_LABEL);
     }
     return List.copyOf(absent);
@@ -5419,11 +5420,11 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
     // Where `tls: wildcard`'s certificate is: the two swarm secrets (qits-3258), the files and
     // never the key in the env. Without a certificate there are no variables (qits-3261), and
     // the service starts without TLS.
-    if (spec.access().tlsWildcard() && certificateBinding(spec) != null) {
+    if (spec.access().servesTls() && certificateBinding(spec) != null) {
       variables.add(TLS_CERT_VARIABLE + "=" + SECRETS_DIRECTORY + "/" + SECRET_CERT_FILE);
       variables.add(TLS_KEY_VARIABLE + "=" + SECRETS_DIRECTORY + "/" + SECRET_KEY_FILE);
     }
-    if (spec.access().tlsWildcard()) {
+    if (spec.access().servesTls()) {
       // The names it serves (qits-3258), for the certificate library's rule.
       if (!spec.access().servedHosts().isEmpty()) {
         variables.add(SERVED_HOSTS_VARIABLE + "=" + String.join(",", spec.access().servedHosts()));
@@ -5680,11 +5681,11 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
     // The certificate pair is the deployer's own while it hands a certificate, and removed like
     // any unstated key otherwise (qits-3260): a pair left pointing at the removed volume mount
     // would name files that are gone (qits-3261).
-    if (spec.access().tlsWildcard() && certificateBinding(spec) != null) {
+    if (spec.access().servesTls() && certificateBinding(spec) != null) {
       stated.add(TLS_CERT_VARIABLE);
       stated.add(TLS_KEY_VARIABLE);
     }
-    if (spec.access().tlsWildcard()) {
+    if (spec.access().servesTls()) {
       if (!spec.access().servedHosts().isEmpty()) {
         stated.add(SERVED_HOSTS_VARIABLE);
       }
@@ -6058,9 +6059,11 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
     if (parsed == null) {
       return Optional.empty();
     }
+    // `wildcard` or `own` (qits-3417); a word this build does not know reads as no TLS, as before.
+    AccessShape.Tls tlsValue = AccessShape.Tls.of(tls);
     return Optional.of(
-        new AccessShape(
-            parsed, "wildcard".equals(tls), "true".equals(publicName), false, null));
+        new AccessShape(parsed, false, "true".equals(publicName), false, null)
+            .withTls(tlsValue == null ? AccessShape.Tls.NONE : tlsValue));
   }
 
   private static String labelValue(String line) {

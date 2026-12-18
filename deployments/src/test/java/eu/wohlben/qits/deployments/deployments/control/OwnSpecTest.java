@@ -118,7 +118,7 @@ class OwnSpecTest {
     // deployer's own routes must be served by its own name.
     DeploymentSpec spec = parsed();
     assertEquals(AccessShape.Ingress.DIRECT, spec.access().ingress());
-    assertTrue(spec.access().tlsWildcard(), "ingress: direct needs tls: wildcard");
+    assertTrue(spec.access().tls() == AccessShape.Tls.WILDCARD, "ingress: direct needs tls: wildcard");
     assertTrue(
         !DeployService.routedWithoutIngress(
             spec.exposure(),

@@ -7,14 +7,20 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
 /**
- * The public certificate a {@code tls: wildcard} service is handed at each deployment (qits-3258,
- * task G2.1), and the names it serves.
+ * The public certificate a {@code tls} service is handed at each deployment (qits-3258, task G2.1),
+ * and the names it serves.
  *
  * <ul>
+ *   <li>{@code tls: wildcard} is handed the shared certificate, {@code tls: own} (qits-3417) one for
+ *       its own served names alone: {@link #forDeploy} registers those names with qits-certificates
+ *       ({@link PublicCertificateSource#own}, idempotent) and hands the pair it answers. A service
+ *       that leaves {@code tls: own} has its set dropped ({@link #afterDeploy}, {@link #release}).
  *   <li>{@link #fetch} fetches the certificate from qits-certificates ({@link
  *       PublicCertificateSource}) and returns it, or why it could not. What a deployment does
  *       without one is {@code DeployService}'s decision (qits-3261).
@@ -56,6 +62,18 @@ public class PublicCertificates {
   Optional<String> platformDomain;
 
   /**
+   * Applications whose own set a {@link #release} could not drop (qits-3417): the next successful
+   * deployment of each tries again. Memory only — a restart forgets it, and a leftover set costs
+   * qits-certificates renewals but grants nothing.
+   */
+  private final Set<String> owedDrops = ConcurrentHashMap.newKeySet();
+
+  /** The configured name of the application that serves the certificate. */
+  public String certificatesApplication() {
+    return certificatesApplication == null ? null : certificatesApplication.strip();
+  }
+
+  /**
    * One fetch: the certificate, or why there is none. Exactly one of the two is set.
    *
    * @param held the whole certificate qits-certificates answered
@@ -90,7 +108,32 @@ public class PublicCertificates {
   }
 
   /**
-   * What one deployment hands a {@code tls: wildcard} service: a certificate binding, none, or a
+   * {@code application}'s own name set registered (qits-3417), and its current pair, or why not,
+   * with one WARN. Never throws.
+   */
+  public Fetched registerOwn(String application, List<String> names) {
+    try {
+      PublicCertificateSource.Held held = source.own(application, names);
+      if (held == null
+          || blank(held.serial())
+          || blank(held.chainPem())
+          || blank(held.keyPem())) {
+        LOG.warnf("qits-certificates answered no whole own certificate for %s", application);
+        return new Fetched(null, "qits-certificates answered no whole certificate");
+      }
+      // Registered again: whatever drop was owed is moot, the set is wanted.
+      owedDrops.remove(application);
+      return new Fetched(held, null);
+    } catch (RuntimeException e) {
+      LOG.warnf(
+          "Could not register the own certificate set of %s %s: %s",
+          application, names, e.getMessage());
+      return new Fetched(null, String.valueOf(e.getMessage()));
+    }
+  }
+
+  /**
+   * What one deployment hands a {@code tls} service: a certificate binding, none, or a
    * refusal. At most one of the two is set; both null hands no certificate.
    */
   public record Choice(DeploymentDriver.ResourceBinding binding, String failure) {
@@ -115,6 +158,22 @@ public class PublicCertificates {
    * </ol>
    */
   public Choice forDeploy(String application, String service) {
+    return forDeploy(application, service, AccessShape.Tls.WILDCARD, List.of());
+  }
+
+  /**
+   * As {@link #forDeploy(String, String)} for {@code tls: wildcard}. For {@code tls: own}
+   * (qits-3417) the deployment registers {@code names} — the hosts it states as {@code
+   * QITS_SERVED_HOSTS} — and hands the pair qits-certificates answers. No case goes on without one:
+   * not qits-certificates (the parser refuses {@code tls: own} for it), not a cold boot (the PUT
+   * answers a temporary platform-CA pair before Let's Encrypt has issued), so a refused or failed
+   * registration fails the deployment and the running service keeps what it holds.
+   */
+  public Choice forDeploy(
+      String application, String service, AccessShape.Tls tls, List<String> names) {
+    if (tls == AccessShape.Tls.OWN) {
+      return forOwnDeploy(application, names);
+    }
     Fetched fetched = fetch(application);
     if (fetched.held() != null) {
       return new Choice(fetched.binding(), null);
@@ -139,16 +198,146 @@ public class PublicCertificates {
             + "); nothing was changed, the running service keeps its certificate]");
   }
 
+  private Choice forOwnDeploy(String application, List<String> names) {
+    if (isCertificatesApplication(application)) {
+      return new Choice(
+          null,
+          "[certificate unavailable: "
+              + application
+              + " declares `tls: own`, and qits-certificates must stay on `tls: wildcard` (the cold"
+              + " boot); nothing was changed]");
+    }
+    if (names == null || names.isEmpty()) {
+      return new Choice(
+          null,
+          "[certificate unavailable: "
+              + application
+              + " declares `tls: own` and serves no host name to register (it needs `host:`, and"
+              + " the deployer a platform domain); nothing was changed, the running service keeps"
+              + " its certificate]");
+    }
+    Fetched fetched = registerOwn(application, names);
+    if (fetched.held() != null) {
+      return new Choice(fetched.binding(), null);
+    }
+    return new Choice(
+        null,
+        "[certificate unavailable: "
+            + application
+            + " declares `tls: own` and qits-certificates gave no certificate for "
+            + String.join(", ", names)
+            + " ("
+            + fetched.failure()
+            + "); nothing was changed, the running service keeps its certificate]");
+  }
+
   /**
    * The certificate a restore hands: a fetched one, else the one the live service holds, else
    * none. A restore puts back what served before and never fails on the certificate.
    */
   public Choice forRestore(String application, String service) {
-    Fetched fetched = fetch(application);
+    return forRestore(application, service, AccessShape.Tls.WILDCARD, List.of());
+  }
+
+  /**
+   * As {@link #forRestore(String, String)}; for {@code tls: own} the names are registered again
+   * (idempotent) and the set's current pair is handed, else the one the service holds.
+   */
+  public Choice forRestore(
+      String application, String service, AccessShape.Tls tls, List<String> names) {
+    Fetched fetched =
+        tls == AccessShape.Tls.OWN
+            ? names == null || names.isEmpty()
+                ? new Fetched(null, "no served host name to register")
+                : registerOwn(application, names)
+            : fetch(application);
     if (fetched.held() != null) {
       return new Choice(fetched.binding(), null);
     }
     return keepHeld(application, service, live(), fetched.failure());
+  }
+
+  /**
+   * Whether the live service named {@code service} carries {@code tls=own} (qits-3417). False
+   * when it does not, does not exist, or the services cannot be listed.
+   */
+  public boolean holdsOwn(String service) {
+    if (service == null) {
+      return false;
+    }
+    return live()
+        .map(
+            services ->
+                services.stream()
+                    .anyMatch(
+                        candidate ->
+                            service.equals(candidate.service())
+                                && AccessShape.Tls.OWN
+                                    .wire()
+                                    .equals(candidate.label(DeploymentDriver.TLS_LABEL))))
+        .orElse(false);
+  }
+
+  /**
+   * Decision 9 of qits-3417, after a deployment of {@code application} that is NOT {@code tls:
+   * own} went live: its own set is dropped when the service it replaced carried {@code tls=own}
+   * ({@code heldOwn}, read before the update), or when an earlier drop failed. Never throws.
+   */
+  public void afterDeploy(String application, String service, boolean heldOwn) {
+    if (application == null || (!heldOwn && !owedDrops.contains(application))) {
+      return;
+    }
+    release(application, service);
+  }
+
+  /**
+   * Drops {@code application}'s own set (qits-3417), unless another live service of it — in
+   * another environment — still carries {@code tls=own}: the set is per application, not per
+   * environment. {@code exceptService} is the service this call is about, which never counts. A
+   * failed drop is a WARN and is owed to the next successful deployment of the application; never
+   * throws.
+   */
+  public void release(String application, String exceptService) {
+    if (application == null) {
+      return;
+    }
+    Optional<List<DeploymentDriver.LabelledService>> live = live();
+    if (live.isPresent()
+        && live.get().stream()
+            .anyMatch(
+                candidate ->
+                    !candidate.service().equals(exceptService)
+                        && application.equals(candidate.label(DeploymentDriver.APP_NAME_LABEL))
+                        && AccessShape.Tls.OWN
+                            .wire()
+                            .equals(candidate.label(DeploymentDriver.TLS_LABEL)))) {
+      LOG.infof(
+          "%s keeps its own certificate set: another live service of it still declares tls: own",
+          application);
+      owedDrops.remove(application);
+      return;
+    }
+    try {
+      source.dropOwn(application);
+      owedDrops.remove(application);
+      LOG.infof("Dropped the own certificate set of %s: it no longer declares tls: own", application);
+    } catch (RuntimeException e) {
+      owedDrops.add(application);
+      LOG.warnf(
+          "Could not drop the own certificate set of %s, which no longer declares tls: own; the"
+              + " next deployment of it tries again: %s",
+          application, e.getMessage());
+    }
+  }
+
+  /** Tests: whether a drop for {@code application} is owed. */
+  boolean dropOwed(String application) {
+    return owedDrops.contains(application);
+  }
+
+  /** Tests: forget every owed drop. */
+  void forgetOwedDrops() {
+    owedDrops.clear();
   }
 
   private Choice keepHeld(

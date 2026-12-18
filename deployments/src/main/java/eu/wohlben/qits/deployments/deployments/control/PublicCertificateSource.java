@@ -20,6 +20,27 @@ public interface PublicCertificateSource {
   Held fetch();
 
   /**
+   * Registers {@code application}'s own name set (qits-3417): {@code PUT
+   * …/certificates/api/own-certificates/{application}} with {@code {"names":[…]}}, the same bearer.
+   * Idempotent: a set already registered with the same names is answered as it stands. The answer
+   * is the set's current pair — the temporary platform-CA one until Let's Encrypt has issued.
+   *
+   * @param application the deployed application name, as the certificate principal reads it
+   * @param names the exact host names the service serves
+   * @throws PublicCertificateException on any refusal (400 for a refused name, 403, 503) or no
+   *     answer. The message never carries the key.
+   */
+  Held own(String application, List<String> names);
+
+  /**
+   * Drops {@code application}'s own name set (qits-3417): {@code DELETE
+   * …/certificates/api/own-certificates/{application}}. 204 also when there is none.
+   *
+   * @throws PublicCertificateException on any other answer, or none
+   */
+  void dropOwn(String application);
+
+  /**
    * One certificate.
    *
    * @param serial the canonical serial: lower-case hex, no leading zero digits

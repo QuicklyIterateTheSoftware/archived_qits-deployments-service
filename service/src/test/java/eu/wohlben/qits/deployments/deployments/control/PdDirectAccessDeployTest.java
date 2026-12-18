@@ -34,6 +34,7 @@ public class PdDirectAccessDeployTest {
   @Inject ProjectSlugs projectSlugs;
   @Inject DeployService deployService;
   @Inject PublishOwners owners;
+  @Inject PublicCertificates publicCertificates;
 
   private static final PublicCertificateSource.Held HELD =
       new PublicCertificateSource.Held(
@@ -51,6 +52,16 @@ public class PdDirectAccessDeployTest {
     projectDirectory.reset();
     projectSlugs.reset();
     certificates.reset();
+    publicCertificates.forgetOwedDrops();
+  }
+
+  /** An own set's pair (qits-3417): another serial, its names alone. */
+  private static PublicCertificateSource.Held own(String host) {
+    return new PublicCertificateSource.Held(
+        "9e0b77c1d2",
+        List.of(host),
+        "-----BEGIN CERTIFICATE-----\nown chain\n-----END CERTIFICATE-----\n",
+        "-----BEGIN PRIVATE KEY-----\nown key\n-----END PRIVATE KEY-----\n");
   }
 
   @Test
@@ -82,7 +93,7 @@ public class PdDirectAccessDeployTest {
 
     DeploymentDriver.ServiceSpec spec = driver.applied().get(0);
     assertNull(bindingOrNull(spec, "certificate"), "no certificate held: none handed");
-    assertTrue(spec.access().tlsWildcard(), "still labelled, so the first certificate redeploys it");
+    assertTrue(spec.access().tls() == AccessShape.Tls.WILDCARD, "still labelled, so the first certificate redeploys it");
     assertEquals(1, certificates.fetches());
     assertFalse(spec.access().restartsForCertificate(), "memory is the default");
   }
@@ -183,6 +194,164 @@ public class PdDirectAccessDeployTest {
     assertEquals(HELD.serial(), restored.value("SERIAL"));
   }
 
+  // --- tls: own (qits-3417) ------------------------------------------------------------------------
+
+  @Test
+  public void aTlsOwnServiceRegistersItsServedHostsAndIsHandedTheirPair() {
+    String environmentId = createEnvironment("own-held");
+    certificates.hold(HELD);
+    certificates.holdOwn("repo-own-held", own("ownheld.qits.dev.localhost:8080"));
+    script("repo-own-held", "routes: /ownheld\nhost: ownheld\ningress: direct\ntls: own\n");
+
+    postRelease("run-own-held", "repo-own-held", "2026.1218.100000");
+    awaitSettled(environmentId, 1, "ACTIVE");
+
+    assertEquals(
+        List.of("repo-own-held=ownheld.qits.dev.localhost:8080"),
+        certificates.registrations(),
+        "the names it is told as QITS_SERVED_HOSTS, under its application name");
+    assertEquals(0, certificates.fetches(), "the wildcard is never asked for");
+    DeploymentDriver.ServiceSpec spec = driver.applied().get(0);
+    DeploymentDriver.ResourceBinding certificate = binding(spec, "certificate");
+    assertEquals("9e0b77c1d2", certificate.value("SERIAL"));
+    assertEquals("-----BEGIN PRIVATE KEY-----\nown key\n-----END PRIVATE KEY-----\n", certificate.value("KEY"));
+    assertEquals(AccessShape.Tls.OWN, spec.access().tls());
+    assertEquals(List.of("ownheld.qits.dev.localhost:8080"), spec.access().servedHosts());
+    assertEquals(List.of(), certificates.drops());
+  }
+
+  @Test
+  public void aTlsOwnRegistrationThatFailsFailsTheDeploymentAndChangesNothing() {
+    // No cold-boot case: the PUT answers a temporary pair before Let's Encrypt has issued, so a
+    // refusal is a failure even while no service holds a certificate.
+    String environmentId = createEnvironment("own-fails");
+    certificates.hold(HELD);
+    script("repo-own-fails", "routes: /ownfails\nhost: ownfails\ntls: own\n");
+
+    postRelease("run-own-fails", "repo-own-fails", "2026.1218.100001");
+    awaitSettled(environmentId, 1, "FAILED");
+
+    assertEquals(List.of(), driver.applied(), "nothing applied: the running service stays");
+    String detail = String.valueOf(rows(environmentId).get(0).get("detail"));
+    assertTrue(detail.contains("certificate unavailable"), detail);
+    assertTrue(detail.contains("declares `tls: own`"), detail);
+    assertTrue(detail.contains("503"), detail);
+  }
+
+  @Test
+  public void aTlsOwnServiceWithoutAHostFailsWithoutAsking() {
+    String environmentId = createEnvironment("own-nohost");
+    script("repo-own-nohost", "tls: own\n");
+
+    postRelease("run-own-nohost", "repo-own-nohost", "2026.1218.100002");
+    awaitSettled(environmentId, 1, "FAILED");
+
+    assertEquals(List.of(), certificates.registrations());
+    String detail = String.valueOf(rows(environmentId).get(0).get("detail"));
+    assertTrue(detail.contains("serves no host name"), detail);
+  }
+
+  @Test
+  public void switchingBackFromTlsOwnDropsTheSet() {
+    String environmentId = createEnvironment("own-back");
+    certificates.hold(HELD);
+    certificates.holdOwn("repo-own-back", own("ownback.qits.dev.localhost:8080"));
+    script("repo-own-back", "routes: /ownback\nhost: ownback\ntls: own\n");
+    postRelease("run-own-back-1", "repo-own-back", "2026.1218.110000");
+    awaitSettled(environmentId, 1, "ACTIVE");
+    String alias = driver.applied().get(0).wireAlias();
+
+    // The live service carries tls=own; the next version declares the wildcard again.
+    driver.scriptLabelledServices(List.of(ownService(alias, "repo-own-back")));
+    script("repo-own-back", "routes: /ownback\nhost: ownback\ntls: wildcard\n");
+    postRelease("run-own-back-2", "repo-own-back", "2026.1218.110001");
+    awaitSettled(environmentId, 2, "ACTIVE");
+
+    assertEquals(HELD.serial(), binding(driver.applied().get(1), "certificate").value("SERIAL"));
+    assertEquals(List.of("repo-own-back"), certificates.drops());
+
+    // A wildcard deployment whose predecessor was not own drops nothing.
+    driver.scriptLabelledServices(List.of());
+    postRelease("run-own-back-3", "repo-own-back", "2026.1218.110002");
+    awaitSettled(environmentId, 3, "ACTIVE");
+    assertEquals(List.of("repo-own-back"), certificates.drops());
+  }
+
+  @Test
+  public void aFailedDropIsTriedAgainOnTheNextDeploymentAndNeverFailsOne() {
+    String environmentId = createEnvironment("own-owed");
+    certificates.hold(HELD);
+    certificates.holdOwn("repo-own-owed", own("ownowed.qits.dev.localhost:8080"));
+    script("repo-own-owed", "routes: /ownowed\nhost: ownowed\ntls: own\n");
+    postRelease("run-own-owed-1", "repo-own-owed", "2026.1218.120000");
+    awaitSettled(environmentId, 1, "ACTIVE");
+    String alias = driver.applied().get(0).wireAlias();
+
+    driver.scriptLabelledServices(List.of(ownService(alias, "repo-own-owed")));
+    certificates.failDrops(true);
+    script("repo-own-owed", "routes: /ownowed\nhost: ownowed\n");
+    postRelease("run-own-owed-2", "repo-own-owed", "2026.1218.120001");
+    awaitSettled(environmentId, 2, "ACTIVE");
+    assertEquals(List.of("repo-own-owed"), certificates.drops(), "asked, and it failed");
+
+    // The live service no longer says own; the owed drop is tried again all the same.
+    driver.scriptLabelledServices(List.of());
+    certificates.failDrops(false);
+    postRelease("run-own-owed-3", "repo-own-owed", "2026.1218.120002");
+    awaitSettled(environmentId, 3, "ACTIVE");
+    assertEquals(List.of("repo-own-owed", "repo-own-owed"), certificates.drops());
+
+    // ...and once it went through, it is owed no more.
+    postRelease("run-own-owed-4", "repo-own-owed", "2026.1218.120003");
+    awaitSettled(environmentId, 4, "ACTIVE");
+    assertEquals(2, certificates.drops().size());
+  }
+
+  @Test
+  public void anotherEnvironmentStillOnTlsOwnKeepsTheSet() {
+    String environmentId = createEnvironment("own-other");
+    certificates.hold(HELD);
+    certificates.holdOwn("repo-own-other", own("ownother.qits.dev.localhost:8080"));
+    script("repo-own-other", "routes: /ownother\nhost: ownother\ntls: own\n");
+    postRelease("run-own-other-1", "repo-own-other", "2026.1218.130000");
+    awaitSettled(environmentId, 1, "ACTIVE");
+    String alias = driver.applied().get(0).wireAlias();
+
+    driver.scriptLabelledServices(
+        List.of(
+            ownService(alias, "repo-own-other"),
+            ownService("prod-repo-own-other", "repo-own-other")));
+    script("repo-own-other", "routes: /ownother\nhost: ownother\ntls: wildcard\n");
+    postRelease("run-own-other-2", "repo-own-other", "2026.1218.130001");
+    awaitSettled(environmentId, 2, "ACTIVE");
+
+    assertEquals(List.of(), certificates.drops(), "the set is per application, and still in use");
+  }
+
+  @Test
+  public void retiringATlsOwnApplicationDropsItsSet() {
+    String environmentId = createEnvironment("own-retire");
+    certificates.holdOwn("repo-own-retire", own("ownretire.qits.dev.localhost:8080"));
+    script("repo-own-retire", "routes: /ownretire\nhost: ownretire\ntls: own\n");
+    postRelease("run-own-retire-1", "repo-own-retire", "2026.1218.140000");
+    awaitSettled(environmentId, 1, "ACTIVE");
+    String alias = driver.applied().get(0).wireAlias();
+
+    driver.scriptLabelledServices(List.of(ownService(alias, "repo-own-retire")));
+    retire(environmentId, "repo-own-retire");
+
+    assertEquals(List.of("repo-own-retire"), certificates.drops());
+  }
+
+  private static DeploymentDriver.LabelledService ownService(String service, String application) {
+    return new DeploymentDriver.LabelledService(
+        service,
+        Map.of(
+            DeploymentDriver.TLS_LABEL, "own",
+            DeploymentDriver.APP_NAME_LABEL, application,
+            DeploymentDriver.CERTIFICATE_SERIAL_LABEL, "9e0b77c1d2"));
+  }
+
   private static DeploymentDriver.LabelledService holder(String service, String serial) {
     return new DeploymentDriver.LabelledService(
         service,
@@ -226,7 +395,7 @@ public class PdDirectAccessDeployTest {
     assertEquals(3, applied.size(), "first deploy, failed deploy, restore: " + applied);
     DeploymentDriver.ServiceSpec restored = applied.get(2);
     assertTrue(restored.imageRef().contains("2026.1207.100003"), restored.imageRef());
-    assertTrue(restored.access().tlsWildcard(), "the restore keeps `tls: wildcard`");
+    assertTrue(restored.access().tls() == AccessShape.Tls.WILDCARD, "the restore keeps `tls: wildcard`");
   }
 
   @Test

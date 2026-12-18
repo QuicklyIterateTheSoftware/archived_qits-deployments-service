@@ -73,9 +73,14 @@ public class PdCertificateRolloutTest {
 
   private DeploymentDriver.LabelledService service(
       String application, String reload, String serial, String hosts, boolean tls) {
+    return service(application, reload, serial, hosts, tls ? "wildcard" : null);
+  }
+
+  private DeploymentDriver.LabelledService service(
+      String application, String reload, String serial, String hosts, String tls) {
     Map<String, String> labels = new HashMap<>();
-    if (tls) {
-      labels.put(DeploymentDriver.TLS_LABEL, "wildcard");
+    if (tls != null) {
+      labels.put(DeploymentDriver.TLS_LABEL, tls);
     }
     labels.put(DeploymentDriver.APP_NAME_LABEL, application);
     labels.put(DeploymentDriver.ENVIRONMENT_LABEL, environmentId);
@@ -206,5 +211,76 @@ public class PdCertificateRolloutTest {
             service("restarts", "restart", "aa", "restarts.qits.wohlben.eu", true)));
     rollout.expiring(new CertificateRollout.Expiring("application:qits-deployments", "aa", "bb"));
     assertEquals(List.of("restarts"), redeployed);
+  }
+
+  // --- own sets (qits-3417) -----------------------------------------------------------------------
+
+  @Test
+  public void anOwnSerialRedeploysOnlyItsApplication() {
+    driver.scriptLabelledServices(
+        List.of(
+            service("qits-public", null, "aa", "public.qits.wohlben.eu", "own"),
+            service("qits-other", null, "aa", "other.qits.wohlben.eu", "own"),
+            service("wild", null, "aa", "wild.qits.wohlben.eu", "wildcard"),
+            service("wild-restart", "restart", "aa", "wr.qits.wohlben.eu", "wildcard")));
+    CertificateRollout.Issued issued =
+        new CertificateRollout.Issued(
+            "cc", "aa", List.of("public.qits.wohlben.eu"), List.of(), List.of(), false, "qits-public");
+    rollout.issued(issued);
+    rollout.issued(issued);
+    assertEquals(List.of("qits-public"), redeployed, "its own set alone, once per serial");
+  }
+
+  @Test
+  public void aWildcardSerialNeverTouchesAnOwnService() {
+    driver.scriptLabelledServices(
+        List.of(
+            service("qits-public", null, "aa", "public.qits.wohlben.eu", "own"),
+            service("qits-public-restart", "restart", "aa", "pr.qits.wohlben.eu", "own"),
+            service("wild", null, "aa", "wild.qits.wohlben.eu", "wildcard")));
+    rollout.issued(
+        new CertificateRollout.Issued(
+            "bb", "aa", List.of("*.qits.wohlben.eu"), List.of(), List.of(), false, "wildcard"));
+    assertEquals(List.of("wild"), redeployed);
+  }
+
+  @Test
+  public void anEventWithoutASetIsTheWildcards() {
+    driver.scriptLabelledServices(
+        List.of(
+            service("qits-public", null, "aa", "public.qits.wohlben.eu", "own"),
+            service("wild", null, "aa", "wild.qits.wohlben.eu", "wildcard")));
+    rollout.issued(
+        new CertificateRollout.Issued(
+            "bb", "aa", List.of("*.qits.wohlben.eu"), List.of(), List.of(), false, null));
+    assertEquals(List.of("wild"), redeployed);
+    assertEquals("wildcard", new CertificateRollout.Expiring("h", "aa", "bb").set());
+    assertEquals("wildcard", new CertificateRollout.Expiring("h", "aa", "bb", " ").set());
+  }
+
+  @Test
+  public void anOwnServiceThatReloadsInMemoryIsNotRedeployed() {
+    driver.scriptLabelledServices(
+        List.of(
+            service("qits-public", "memory", "aa", "public.qits.wohlben.eu", "own"),
+            service("qits-other", "memory", "aa", "other.qits.wohlben.eu", "wildcard")));
+    rollout.issued(
+        new CertificateRollout.Issued(
+            "cc", "aa", List.of("public.qits.wohlben.eu"), List.of(), List.of(), false, "qits-public"));
+    assertEquals(List.of(), redeployed);
+  }
+
+  @Test
+  public void anExpiringOwnSerialRedeploysOnlyItsHolders() {
+    driver.scriptLabelledServices(
+        List.of(
+            service("qits-public", null, "aa", "public.qits.wohlben.eu", "own"),
+            service("wild", "restart", "aa", "wild.qits.wohlben.eu", "wildcard")));
+    rollout.expiring(
+        new CertificateRollout.Expiring("application:qits-public", "aa", "bb", "qits-public"));
+    assertEquals(List.of("qits-public"), redeployed);
+    redeployed.clear();
+    rollout.expiring(new CertificateRollout.Expiring("application:qits-deployments", "aa", "bb"));
+    assertEquals(List.of("wild"), redeployed, "the wildcard's expiry reaches the wildcard alone");
   }
 }

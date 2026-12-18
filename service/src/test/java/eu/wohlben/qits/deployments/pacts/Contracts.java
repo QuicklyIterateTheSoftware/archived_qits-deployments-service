@@ -65,7 +65,8 @@ import java.util.Map;
  *   <li>{@link #EGRESS} — {@code HttpEgressGrantClient}'s push of the egress grant table to
  *       qits-egress and its read of the version qits-egress holds (epic qits-2523);
  *   <li>{@link #CERTIFICATES} — {@code HttpPublicCertificateSource}'s read of the public
- *       certificate a {@code tls: wildcard} deployment is handed (qits-3258);
+ *       certificate a {@code tls: wildcard} deployment is handed (qits-3258), and the PUT and
+ *       DELETE of a {@code tls: own} deployment's name set (qits-3417);
  *   <li>{@link #PROJECTS} — {@code HttpProjectDirectory}'s read of the projects, for the projects'
  *       egress grants (qits-2659), and {@code HttpHoldIssueDesk}'s issue writes (qits-2803);
  *   <li>{@link #RELEASE} — {@code HttpHoldIssueDesk}'s read of a held release request (qits-2803),
@@ -621,6 +622,18 @@ public final class Contracts {
   static final String A_HOLDER_OF_THE_CURRENT_CERTIFICATE =
       "a holder of the current public certificate";
 
+  /**
+   * The own-set doors (qits-3417). qits-certificates records them in the same release that adds
+   * the routes; until this repository pins that golden-masters jar the rows are unrecorded and
+   * {@code ConsumerPactTest} skips them, naming the state. Params: {@code authorization} and {@code
+   * application}; the PUT's recorded request body is {@code {"names":[…]}}.
+   */
+  static final String AN_OWN_CERTIFICATE_SET_IS_REGISTERED = "an own certificate set is registered";
+
+  static final String AN_OWN_CERTIFICATE_SET_IS_DELETED = "an own certificate set is deleted";
+
+  static final String AN_OWN_CERTIFICATE_NAME_IS_REFUSED = "an own certificate name is refused";
+
   /** What the holder reads of a 200; of a 304 and a 503 it reads only the status. */
   static final String[] HOLDER_READS = {
     "kind", "serial", "certificate", "chain", "key", "temporary", "staging"
@@ -636,7 +649,20 @@ public final class Contracts {
         .header("Authorization", "{authorization}");
   }
 
-  private static PublicCertificateSource certificates(String url, Map<String, String> params) {
+  /** A {@code tls: own} deployment registers its names; leaving it drops them (qits-3417). */
+  private static GoldenInteraction ownCertificateRow(String state, String operationId) {
+    return GoldenInteraction.of(Trigger.event("SoftwareRelease"), state, operationId)
+        .header("Authorization", "{authorization}");
+  }
+
+  /** The names the recording PUT. */
+  private static List<String> recordedNames(GoldenMasters.Operation recorded) {
+    List<String> names = new java.util.ArrayList<>();
+    recorded.body().path("names").forEach(name -> names.add(name.asText()));
+    return names;
+  }
+
+  private static HttpPublicCertificateSource certificates(String url, Map<String, String> params) {
     return PublicCertificateSources.at(
         url + "/certificates/api/public-certificate",
         params.get("authorization").substring("Bearer ".length()));
@@ -670,6 +696,45 @@ public final class Contracts {
                         () -> certificates(url, recorded.params()).fetch());
                 assertTrue(refused.getMessage().contains("503"), refused.getMessage());
               }),
+          // A `tls: own` deployment registers the names it serves and is handed their pair
+          // (qits-3417): the same body as A1's.
+          Check.of(
+              HttpPublicCertificateSource.class,
+              "own",
+              ownCertificateRow(AN_OWN_CERTIFICATE_SET_IS_REGISTERED, "registerOwnCertificate")
+                  .consumes("serial", "names", "chain", "key"),
+              (url, recorded) -> {
+                PublicCertificateSource.Held held =
+                    certificates(url, recorded.params())
+                        .own(recorded.params().get("application"), recordedNames(recorded));
+                assertNotNull(held.serial(), "serial");
+                assertFalse(held.names().isEmpty(), "names");
+                assertNotNull(held.chainPem(), "chain");
+                assertNotNull(held.keyPem(), "key");
+              }),
+          // A name qits-certificates refuses (a wildcard, a foreign domain): 400 {error,name}, and
+          // the deployment fails before anything stops.
+          Check.of(
+              HttpPublicCertificateSource.class,
+              "own",
+              ownCertificateRow(AN_OWN_CERTIFICATE_NAME_IS_REFUSED, "registerOwnCertificate"),
+              (url, recorded) -> {
+                PublicCertificateSource.PublicCertificateException refused =
+                    org.junit.jupiter.api.Assertions.assertThrows(
+                        PublicCertificateSource.PublicCertificateException.class,
+                        () ->
+                            certificates(url, recorded.params())
+                                .own(recorded.params().get("application"), recordedNames(recorded)));
+                assertTrue(refused.getMessage().contains("400"), refused.getMessage());
+              }),
+          // ...and a deployment that leaves `tls: own` drops them: 204.
+          Check.of(
+              HttpPublicCertificateSource.class,
+              "dropOwn",
+              ownCertificateRow(AN_OWN_CERTIFICATE_SET_IS_DELETED, "deleteOwnCertificate"),
+              (url, recorded) ->
+                  certificates(url, recorded.params())
+                      .dropOwn(recorded.params().get("application"))),
           // The service's own TLS listener (qits-3258): qits-certificates-client's holder asks A1
           // with this service's bearer, and reads the serial, the chain, the key and the two flags.
           Check.library(

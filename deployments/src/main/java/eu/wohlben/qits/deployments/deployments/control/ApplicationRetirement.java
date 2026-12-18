@@ -163,6 +163,7 @@ public class ApplicationRetirement {
   @Inject DeploymentDriver driver;
   @Inject EnvironmentService environments;
   @Inject DeployService worker;
+  @Inject PublicCertificates publicCertificates;
 
   /**
    * What the door answers with — an outcome rather than a promise, since the write has happened by
@@ -237,6 +238,10 @@ public class ApplicationRetirement {
           applicationId, retired.decommissionedIds().size(), retired.previousStatus());
       // The host ports it took over from another application are free again (qits-3259 T1.3).
       publishOwners.release(retired.environmentId(), retired.applicationName());
+      // ...and an own certificate set it registered is dropped (qits-3417): nothing deploys under
+      // this name any more. Kept while another environment's live service still declares `tls:
+      // own`; 204 when there is none; a failure is a WARN and never fails the door.
+      publicCertificates.release(retired.applicationName(), null);
     }
     return purge(retired, actor, asked);
   }

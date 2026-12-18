@@ -2266,6 +2266,8 @@ public class DeployService implements ReleaseAnnouncements {
         }
         spec = read.spec();
         DeploymentSpecParser.checkVariant(spec, variant, mainApplication, source);
+        DeploymentSpecParser.checkTls(
+            spec, spec.application(), publicCertificates.certificatesApplication(), source);
         checkRepositoryBinding(
             spec.application(), mainApplication, spec.volumes(), repository, source);
         // Whose settings its inherit_settings: names — the one fact the file cannot state.
@@ -2425,6 +2427,12 @@ public class DeployService implements ReleaseAnnouncements {
             null,
             spec.volumes(),
             repository,
+            SpecSource.SPEC_PATH + " of " + applicationName);
+        // `tls: own` is refused for qits-certificates by the name it deploys as (qits-3417).
+        DeploymentSpecParser.checkTls(
+            spec,
+            applicationName,
+            publicCertificates.certificatesApplication(),
             SpecSource.SPEC_PATH + " of " + applicationName);
       }
       // A version whose public cookies would pass a limit of qits-public is refused here, before
@@ -4329,19 +4337,29 @@ public class DeployService implements ReleaseAnnouncements {
           plan.wireAlias());
     }
 
-    // The certificate of a `tls: wildcard` service (qits-3261), fetched before anything stops: a
+    // The certificate of a `tls` service (qits-3261), fetched before anything stops: a
     // deployment that cannot have one fails here and the running service is untouched. There is
-    // no volume to fall back on. See PublicCertificates.forDeploy for the cases that go on.
+    // no volume to fall back on. See PublicCertificates.forDeploy for the cases that go on. A
+    // `tls: own` service registers the names it serves and is handed their pair (qits-3417).
     DeploymentDriver.ResourceBinding certificate = null;
-    if (plan.access().tlsWildcard()) {
+    if (plan.access().servesTls()) {
       PublicCertificates.Choice choice =
-          publicCertificates.forDeploy(plan.applicationName(), plan.wireAlias());
+          publicCertificates.forDeploy(
+              plan.applicationName(),
+              plan.wireAlias(),
+              plan.access().tls(),
+              servedHosts(plan.access(), plan.applicationName(), plan));
       if (choice.failure() != null) {
         finish(deploymentId, target, PdDeploymentStatus.FAILED, choice.failure());
         return;
       }
       certificate = choice.binding();
     }
+    // Whether the service this deployment replaces carried `tls=own` (qits-3417, decision 9): read
+    // before the update rewrites the label, so a deployment that leaves `tls: own` drops the set
+    // once it is live.
+    boolean replacesOwn =
+        !plan.access().ownCertificate() && publicCertificates.holdsOwn(plan.wireAlias());
 
     // THE STOP, the move and the switch — the only part of a deploy that may take a service down
     // before its successor exists. A refused or aborted move fails this row; an abort has already
@@ -4672,6 +4690,11 @@ public class DeployService implements ReleaseAnnouncements {
       announceRetired(plan, cutover.finishedAt());
     }
     announceActive(plan, name, cutover.finishedAt());
+    // Left `tls: own` (qits-3417): its own certificate set goes, or an earlier failed drop is
+    // tried again. Never fails the deployment, which is live by now.
+    if (!plan.access().ownCertificate()) {
+      publicCertificates.afterDeploy(plan.applicationName(), plan.wireAlias(), replacesOwn);
+    }
     // The ports it takes over are its own from now on (qits-3259 T1.3); the ones it no longer
     // takes over go back, and their original owner is redeployed so it publishes them again.
     givePortsBack(
@@ -4989,7 +5012,8 @@ public class DeployService implements ReleaseAnnouncements {
 
   /**
    * The bindings a RESTORED service is handed: {@code resources} in their order, then the public
-   * certificate (qits-3258) last when {@code access} says {@code tls: wildcard}. Every restore
+   * certificate (qits-3258) last when {@code access} says {@code tls}; for {@code tls: own} the
+   * names {@code access} serves are registered again (qits-3417). Every restore
    * builds its bindings here (qits-3486): a restore that left the certificate out had its update
    * remove the certificate secrets. When qits-certificates cannot answer, the restore keeps the
    * certificate {@code service} holds (qits-3261): it never fails on the certificate.
@@ -5000,9 +5024,11 @@ public class DeployService implements ReleaseAnnouncements {
       AccessShape access,
       List<DeploymentDriver.ResourceBinding> resources) {
     List<DeploymentDriver.ResourceBinding> bindings = new ArrayList<>(resources);
-    if (access.tlsWildcard()) {
+    if (access.servesTls()) {
       DeploymentDriver.ResourceBinding certificate =
-          publicCertificates.forRestore(application, service).binding();
+          publicCertificates
+              .forRestore(application, service, access.tls(), access.servedHosts())
+              .binding();
       if (certificate != null) {
         bindings.add(certificate);
       }
@@ -5074,11 +5100,11 @@ public class DeployService implements ReleaseAnnouncements {
         availableOnEnv,
         plan.updateOrder(),
         plan.publishMode(),
-        // The certificate as a deploy hands it (qits-3486).
+        // The certificate as a deploy hands it (qits-3486), for the predecessor's own names.
         withCertificate(
             predecessor,
             PdNetworks.alias(plan.environmentName(), predecessor),
-            plan.access(),
+            plan.access().withServedHosts(servedHosts(plan.access(), predecessor, plan)),
             List.copyOf(bindings.values())),
         volumes,
         plan.stopGracePeriod(),
@@ -5366,6 +5392,7 @@ public class DeployService implements ReleaseAnnouncements {
   private boolean retire(Retirement retirement) {
     String predecessor = retirement.predecessor();
     String step = "settling its deployment rows";
+    String ownService = null;
     try {
       Settled settled =
           DbRetry.inNewTx(
@@ -5387,6 +5414,8 @@ public class DeployService implements ReleaseAnnouncements {
       }
       String service = settled == null ? null : settled.service();
       if (service != null && !service.equals(retirement.successorService())) {
+        // A `tls: own` service's set goes with it (qits-3417): read before the service does.
+        ownService = publicCertificates.holdsOwn(service) ? service : null;
         step = "removing its service " + service;
         driver.removeService(service);
       }
@@ -5432,6 +5461,11 @@ public class DeployService implements ReleaseAnnouncements {
           predecessor, retirement.environmentName(), retirement.actor());
       // The host ports it took over go back, or are forgotten (qits-3261). Never throws.
       publishOwners.release(retirement.environmentId(), predecessor);
+    }
+    if (ownService != null) {
+      // Never fails the retirement: a failed drop is a WARN, owed to a later deployment. The
+      // removed service may still be listed for a moment, so it never counts as a holder.
+      publicCertificates.release(predecessor, ownService);
     }
     return true;
   }
@@ -5641,9 +5675,12 @@ public class DeployService implements ReleaseAnnouncements {
     }
   }
 
-  /** {@code QITS_SERVED_HOSTS} for a {@code tls: wildcard} service (qits-3258); empty otherwise. */
+  /**
+   * {@code QITS_SERVED_HOSTS} for a {@code tls} service (qits-3258); empty otherwise. For {@code
+   * tls: own} the same list is the name set registered with qits-certificates (qits-3417).
+   */
   private List<String> servedHosts(AccessShape access, String application, Plan plan) {
-    return access.tlsWildcard()
+    return access.servesTls()
         ? publicCertificates.servedHosts(application, plan.environmentName(), plan.browserHost())
         : List.of();
   }

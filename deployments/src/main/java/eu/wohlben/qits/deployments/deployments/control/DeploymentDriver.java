@@ -284,7 +284,11 @@ public interface DeploymentDriver {
   /** {@code public_name: true} (qits-3262). Written only when true. */
   String PUBLIC_NAME_LABEL = "qits.platform.deployments.public-name";
 
-  /** {@code tls: wildcard} (qits-3260). Written only for a service that declares it. */
+  /**
+   * {@code tls: wildcard} or {@code tls: own} (qits-3260, qits-3417), the value as the key spells
+   * it. Written only for a service that declares one; it decides which certificate set's serials
+   * {@code CertificateRollout} rolls out to the service.
+   */
   String TLS_LABEL = "qits.platform.deployments.tls";
 
   /** {@code tls: wildcard} (qits-3260): where the certificate volume is mounted. */

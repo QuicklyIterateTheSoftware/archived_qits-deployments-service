@@ -314,7 +314,7 @@ public class PdDeployPublishTest {
     assertTrue(payload.contains("\"ingress\":\"direct\""), payload);
     assertTrue(payload.contains("\"publicName\":true"), payload);
     var applied = driver.applied().get(0).access();
-    assertTrue(applied.tlsWildcard(), "the driver is told to hand out the certificate");
+    assertTrue(applied.servesTls(), "the driver is told to hand out the certificate");
     assertEquals("direct", applied.ingressWire());
   }
 

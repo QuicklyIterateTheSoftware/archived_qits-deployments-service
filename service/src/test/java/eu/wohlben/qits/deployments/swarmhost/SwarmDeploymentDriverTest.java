@@ -6939,6 +6939,25 @@ class SwarmDeploymentDriverTest {
         "a word this build does not know is not a guess");
   }
 
+  @Test
+  void aTlsOwnServiceIsLabelledOwnAndReadsBack() {
+    // qits-3417: the label says which set's serials reach it; everything else is the wildcard's.
+    SwarmDeploymentDriver driver = driver();
+    AccessShape own = DIRECT.withTls(AccessShape.Tls.OWN);
+    DeploymentDriver.ServiceSpec spec = spec().withAccess(own);
+
+    List<String> argv = driver.buildCreateArgv(spec, "dev-qits-public", driver.collapse(spec));
+
+    List<String> labels = after(argv, "--label");
+    assertTrue(labels.contains("qits.platform.deployments.tls=own"), argv.toString());
+    assertFalse(labels.contains("qits.platform.deployments.tls=wildcard"), argv.toString());
+    assertFalse(
+        SwarmDeploymentDriver.absentLabels(spec).contains("qits.platform.deployments.tls"),
+        "an own service keeps the label");
+    assertEquals(
+        java.util.Optional.of(own), SwarmDeploymentDriver.accessOf("direct\nown\ntrue\n"));
+  }
+
   // --- dns_resolver (qits-3256 B1) ----------------------------------------------------------------
 
   @Test

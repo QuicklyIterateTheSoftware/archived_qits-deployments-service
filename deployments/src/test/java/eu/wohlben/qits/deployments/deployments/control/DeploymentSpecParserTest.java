@@ -1852,7 +1852,7 @@ class DeploymentSpecParserTest {
     AccessShape access =
         parse("routes: /mirror\ningress: direct\ntls: wildcard\npublic_name: true\n").access();
     assertEquals(AccessShape.Ingress.DIRECT, access.ingress());
-    assertTrue(access.tlsWildcard());
+    assertEquals(AccessShape.Tls.WILDCARD, access.tls());
     assertTrue(access.publicName());
     assertEquals("direct", access.ingressWire());
     assertEquals(Boolean.TRUE, access.publicNameWire());
@@ -1875,7 +1875,8 @@ class DeploymentSpecParserTest {
   @Test
   void ingressDirectWithoutTlsIsRefused() {
     String message = messageOf("ingress: direct\n");
-    assertTrue(message.contains("`ingress: direct` needs `tls: wildcard`"), message);
+    assertTrue(
+        message.contains("`ingress: direct` needs a `tls` value, `wildcard` or `own`"), message);
     assertTrue(message.contains("line 1"), message);
   }
 
@@ -1901,7 +1902,8 @@ class DeploymentSpecParserTest {
   @Test
   void certificateReloadWithoutTlsOrWithAnotherWordIsRefused() {
     String without = messageOf("certificate_reload: restart\n");
-    assertTrue(without.contains("`certificate_reload` needs `tls: wildcard`"), without);
+    assertTrue(
+        without.contains("`certificate_reload` needs a `tls` value, `wildcard` or `own`"), without);
     assertTrue(without.contains("line 1"), without);
     String word = messageOf("tls: wildcard\ncertificate_reload: reboot\n");
     assertTrue(word.contains("`certificate_reload` must be `memory` or `restart`"), word);
@@ -1911,9 +1913,78 @@ class DeploymentSpecParserTest {
   void theAccessKeysTakeOnlyTheirWords() {
     assertTrue(messageOf("ingress: tunnel\n").contains("`ingress` must be `direct`"));
     assertTrue(messageOf("ingress:\n").contains("`ingress` must be `direct`"));
-    assertTrue(messageOf("tls: letsencrypt\n").contains("`tls` must be `wildcard`"));
+    String tls = messageOf("tls: letsencrypt\n");
+    assertTrue(tls.contains("`tls` must be `wildcard` or `own`, got: letsencrypt"), tls);
+    assertTrue(messageOf("tls:\n").contains("`tls` must be `wildcard` or `own`"));
     assertTrue(messageOf("public_name: yes\n").contains("`public_name` must be `true` or `false`"));
     assertTrue(messageOf("ingress: direct\ningress: direct\n").contains("duplicate key `ingress`"));
+  }
+
+  // --- tls: own (qits-3417) ------------------------------------------------------------------------
+
+  @Test
+  void tlsOwnIsReadAndServesTlsLikeTheWildcard() {
+    AccessShape own = parse("tls: own\n").access();
+    assertEquals(AccessShape.Tls.OWN, own.tls());
+    assertTrue(own.servesTls(), "an own certificate is handed and served like the wildcard");
+    assertTrue(own.ownCertificate());
+    assertEquals("own", own.tls().wire());
+    AccessShape wildcard = parse("tls: wildcard\n").access();
+    assertTrue(wildcard.servesTls());
+    assertFalse(wildcard.ownCertificate());
+    assertFalse(parse("").access().servesTls());
+    assertEquals(AccessShape.Tls.NONE, parse("").access().tls());
+  }
+
+  @Test
+  void ingressDirectAndCertificateReloadTakeTlsOwn() {
+    AccessShape direct = parse("routes: /public\ningress: direct\ntls: own\n").access();
+    assertEquals(AccessShape.Ingress.DIRECT, direct.ingress());
+    assertEquals(AccessShape.Tls.OWN, direct.tls());
+    AccessShape restart = parse("tls: own\ncertificate_reload: restart\n").access();
+    assertTrue(restart.restartsForCertificate());
+    AccessShape memory = parse("tls: own\ncertificate_reload: memory\n").access();
+    assertTrue(memory.reloadsInMemory());
+  }
+
+  @Test
+  void tlsOwnIsRefusedForQitsCertificates() {
+    // It serves its own fallback leaf before any certificate exists: the cold boot needs it on the
+    // wildcard. Its file names the old application as renamed_from and none of its own.
+    String renamed =
+        messageOf("renamed_from: qits-certificates\ntls: own\ningress: direct\n");
+    assertTrue(renamed.contains("`tls: own` is refused for qits-certificates"), renamed);
+    assertTrue(renamed.contains("line 2"), renamed);
+    String named = messageOf("application: qits-certificates\ntls: own\n");
+    assertTrue(named.contains("must stay on `tls: wildcard`"), named);
+    // The wildcard is fine for it, and own for anyone else.
+    assertEquals(
+        AccessShape.Tls.WILDCARD,
+        parse("renamed_from: qits-certificates\ntls: wildcard\n").access().tls());
+    assertEquals(
+        AccessShape.Tls.OWN, parse("application: qits-public\ntls: own\n").access().tls());
+  }
+
+  @Test
+  void checkTlsRefusesOwnForTheConfiguredCertificatesApplication() {
+    DeploymentSpec own = parse("tls: own\n");
+    SpecException refused =
+        assertThrows(
+            SpecException.class,
+            () ->
+                DeploymentSpecParser.checkTls(
+                    own, "qits-certs-next", "qits-certs-next", "deployments.yml of qits-certs-next"));
+    assertTrue(refused.getMessage().contains("`tls: own` is refused for qits-certs-next"));
+    assertThrows(
+        SpecException.class,
+        () -> DeploymentSpecParser.checkTls(own, "qits-certificates-goservice", null, "x"));
+    // Anyone else, and the wildcard for qits-certificates, passes.
+    DeploymentSpecParser.checkTls(own, "qits-public", "qits-certificates-goservice", "x");
+    DeploymentSpecParser.checkTls(
+        parse("tls: wildcard\n"),
+        "qits-certificates-goservice",
+        "qits-certificates-goservice",
+        "x");
   }
 
   @Test
