@@ -12,7 +12,7 @@
       <url>${env.QITS_MAVEN_REPOSITORY_URL}</url>
     </mirror>
     <!-- Maven Central through qits-mirror's cache,
-         https://mirror.qits.$QITS_DOMAIN/mirror/maven/central, derived the same way. Scoped to the
+         https://registry.qits.$QITS_DOMAIN/artifacts/maven/central, derived the same way. Scoped to the
          one repository the profile below declares — so while QITS_MAVEN_CENTRAL_URL is unset or
          empty, nothing declares qits-central, this entry matches nothing, and the unexpanded URL is
          never dialled. -->

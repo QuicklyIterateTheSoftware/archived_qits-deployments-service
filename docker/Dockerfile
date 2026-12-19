@@ -86,11 +86,11 @@ ARG QITS_DOMAIN=wohlben.eu
 ARG QITS_MAVEN_REPOSITORY_URL=
 ARG QITS_MAVEN_CENTRAL_URL=
 
-# `mirror.qits.$QITS_DOMAIN/quay/…` is qits-mirror's pull-through cache of quay.io: the
+# `registry.qits.$QITS_DOMAIN/quay/…` is registry.qits's pull-through cache of quay.io: the
 # first build fetches the image from upstream and caches it, every later build is served from local
 # disk. The tag is upstream's, unchanged — the mirror revalidates it, so `jdk-25` still moves when
 # quay moves it.
-FROM mirror.qits.${QITS_DOMAIN}/quay/quarkus/ubi9-quarkus-mandrel-builder-image:jdk-25 AS build
+FROM registry.qits.${QITS_DOMAIN}/quay/quarkus/ubi9-quarkus-mandrel-builder-image:jdk-25 AS build
 USER root
 WORKDIR /src
 
@@ -113,7 +113,7 @@ COPY . .
 # Both platform hosts are code plus one input, the public domain:
 #
 #   https://registry.qits.$QITS_DOMAIN/artifacts/maven/maven   hosted Maven (qits-artifacts)
-#   https://mirror.qits.$QITS_DOMAIN/mirror/maven/central      Maven Central cache (qits-mirror)
+#   https://registry.qits.$QITS_DOMAIN/artifacts/maven/central      Maven Central cache (registry.qits)
 #
 # The RUN below derives both and exports them for that RUN alone; `.qits-maven-settings.xml` reads
 # them as ${env.…}, mirroring the `qits-maven` repository id onto the first and Central onto the
@@ -146,7 +146,7 @@ RUN --mount=type=secret,id=qits-client-id \
     export QITS_MAVEN_AUTH_USR="$(cat /run/secrets/qits-client-id 2>/dev/null || true)"; \
     export QITS_MAVEN_AUTH_PSW="$(cat /run/secrets/qits-client-secret 2>/dev/null || true)"; \
     export QITS_MAVEN_REPOSITORY_URL="${QITS_MAVEN_REPOSITORY_URL:-https://registry.qits.$QITS_DOMAIN/artifacts/maven/maven}"; \
-    export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://mirror.qits.$QITS_DOMAIN/mirror/maven/central}"; \
+    export QITS_MAVEN_CENTRAL_URL="${QITS_MAVEN_CENTRAL_URL:-https://registry.qits.$QITS_DOMAIN/artifacts/maven/central}"; \
     ./mvnw -B -ntp -s .qits-maven-settings.xml -pl service -am package -Dnative -DskipTests \
       -Dqits.maven.repository.url="$QITS_MAVEN_REPOSITORY_URL" \
       -Dquarkus.native.native-image-xmx=5g \
@@ -173,8 +173,8 @@ FROM scratch AS sbom
 COPY --from=build /src/service/target/sbom.json /sbom.json
 
 # --- runtime --------------------------------------------------------------------------------------
-# `mirror.qits.$QITS_DOMAIN/redhat/…` is the same mirror, pointed at registry.access.redhat.com.
-FROM mirror.qits.${QITS_DOMAIN}/redhat/ubi9/ubi-minimal:9.6
+# `registry.qits.$QITS_DOMAIN/redhat/…` is the same cache, pointed at registry.access.redhat.com.
+FROM registry.qits.${QITS_DOMAIN}/redhat/ubi9/ubi-minimal:9.6
 WORKDIR /work
 
 # The docker CLI comes from Docker's own repository because no UBI repository carries a

@@ -13,7 +13,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -74,10 +73,6 @@ public class DockerCredentialFile {
   static final String CLIENT_ID_VARIABLE = "QITS_RESOURCE_IDP_CLIENT_ID";
 
   static final String CLIENT_SECRET_VARIABLE = "QITS_RESOURCE_IDP_CLIENT_SECRET";
-
-  private static final String REGISTRY_LABEL = "registry.";
-
-  private static final String MIRROR_LABEL = "mirror.";
 
   private static final Set<PosixFilePermission> DIRECTORY_MODE =
       PosixFilePermissions.fromString("rwx------");
@@ -171,25 +166,15 @@ public class DockerCredentialFile {
   }
 
   /**
-   * The registry host, then the mirror vhost derived from it. Both are names on the same edge and
-   * differ only in their first label — the bootstrap's own {@code registryVhost()} / {@code
-   * mirrorVhost()} are {@code registry.<env>.localhost:<port>} / {@code mirror.<env>.localhost:<port>}
-   * — so the mirror is read off the one stated fact rather than configured as a second one that
-   * could drift from it. A registry host that does not start with {@code registry.} (an operator
-   * pointing at something else entirely) gets its own entry alone, because there is then nothing to
-   * derive a sibling from.
+   * The registry host to write the docker credential for: {@link RegistryHost#resolve()} yields
+   * the registry host every image reference is qualified with.
    */
   static List<String> hosts(String registryHost) {
-    List<String> hosts = new ArrayList<>();
     String registry = registryHost == null ? "" : registryHost.strip();
     if (registry.isEmpty()) {
-      return hosts;
+      return List.of();
     }
-    hosts.add(registry);
-    if (registry.startsWith(REGISTRY_LABEL) && registry.length() > REGISTRY_LABEL.length()) {
-      hosts.add(MIRROR_LABEL + registry.substring(REGISTRY_LABEL.length()));
-    }
-    return hosts;
+    return List.of(registry);
   }
 
   /**

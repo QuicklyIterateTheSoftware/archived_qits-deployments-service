@@ -38,14 +38,13 @@ class DockerCredentialFileTest {
   @TempDir Path tmp;
 
   @Test
-  void theHostsAreTheRegistryAndItsMirrorSibling() {
+  void theHostsAreTheRegistryHostAlone() {
     assertEquals(
-        List.of("registry.dev.localhost:8080", "mirror.dev.localhost:8080"),
+        List.of("registry.dev.localhost:8080"),
         DockerCredentialFile.hosts(REGISTRY));
     assertEquals(
-        List.of("registry.qits.example.eu", "mirror.qits.example.eu"),
+        List.of("registry.qits.example.eu"),
         DockerCredentialFile.hosts(" registry.qits.example.eu "));
-    // Nothing to derive a sibling from: the stated host alone, never an invented second one.
     assertEquals(List.of("oci.example.eu:5000"), DockerCredentialFile.hosts("oci.example.eu:5000"));
     assertEquals(List.of(), DockerCredentialFile.hosts(""));
   }
@@ -59,11 +58,9 @@ class DockerCredentialFileTest {
     String auth =
         Base64.getEncoder()
             .encodeToString(("dev-qits-deployments:" + SECRET).getBytes(StandardCharsets.UTF_8));
-    // Byte for byte what qits-bootstrap-cli's SeedPhases.dockerConfigJson produces for these hosts.
+    // Byte for byte what qits-bootstrap-cli's SeedPhases.dockerConfigJson produces for this host.
     assertEquals(
         "{\"auths\":{\"registry.dev.localhost:8080\":{\"auth\":\""
-            + auth
-            + "\"},\"mirror.dev.localhost:8080\":{\"auth\":\""
             + auth
             + "\"}}}\n",
         json);
@@ -82,7 +79,7 @@ class DockerCredentialFileTest {
     assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
     assertEquals(
         DockerCredentialFile.json(
-            List.of("registry.dev.localhost:8080", "mirror.dev.localhost:8080"),
+            List.of("registry.dev.localhost:8080"),
             "dev-qits-deployments",
             SECRET),
         Files.readString(file));
