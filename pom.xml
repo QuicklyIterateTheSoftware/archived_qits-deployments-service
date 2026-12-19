@@ -61,8 +61,8 @@
              and it stays one line: the release train's follow-bump step
              (.config/qits/ci-event-upstream-eventstream.yml) rewrites exactly this element with a
              `sed`, so a second spelling of the version anywhere would be left behind. -->
-        <qits.eventstream.version>2026.1216.94118</qits.eventstream.version>
-        <qits.auth-core.version>2026.1219.135701</qits.auth-core.version>
+        <qits.eventstream.version>2026.1219.160854</qits.eventstream.version>
+        <qits.auth-core.version>2026.1219.153740</qits.auth-core.version>
         <!-- The platform's shared ArchUnit rules, published by qits-integrations-quarkus beside
              qits-auth-core. Test scope wherever entities live — see service/pom.xml. -->
         <qits.arch-rules.version>2026.1130.202517</qits.arch-rules.version>
@@ -77,7 +77,7 @@
              qits-integrations-quarkus, same publisher as qits-auth-core and qits-db-core above.
              From 2026.1103.132907 the wrap also rides out an edge switchover (RetryPolicy, 30 s),
              which edge/EdgeBreakGlass's one internal-address try sits behind (epic qits-428). -->
-        <qits.http-core.version>2026.1219.135701</qits.http-core.version>
+        <qits.http-core.version>2026.1219.153740</qits.http-core.version>
         <!-- qits-telemetry-core (epic qits-428): the three OTLP/HTTP exporters as CDI beans whose
              header supplier carries the `qits` oidc client's current bearer, so spans, logs and
              metrics reach qits-observability at its edge host. Published by
@@ -94,7 +94,7 @@
              as QITS_TRUST_ANCHORS. Published by qits-integrations-quarkus with qits-http-core linked;
              this repo keeps its own qits-http-core pin above. First adoption: no maintenance bump
              added it. -->
-        <qits.trust-core.version>2026.1219.135701</qits.trust-core.version>
+        <qits.trust-core.version>2026.1219.153740</qits.trust-core.version>
         <!-- The user-story framework (test scope): this repo's story catalogue is written as
              @UserStory methods, so a `mvn verify -DskipITs=false` also regenerates
              service/target/userstories/ — the story logs and their network diagrams, which are
@@ -113,7 +113,7 @@
              read by the consumer pacts. Moves like every internal pin. -->
         <qits.idp-golden-masters.version>2026.1218.200539</qits.idp-golden-masters.version>
         <qits.githost-golden-masters.version>2026.1217.92235</qits.githost-golden-masters.version>
-        <qits.artifacts-goservice-golden-masters.version>2026.1219.135313</qits.artifacts-goservice-golden-masters.version>
+        <qits.artifacts-goservice-golden-masters.version>2026.1219.154657</qits.artifacts-goservice-golden-masters.version>
         <qits.egress-golden-masters.version>2026.1211.111848</qits.egress-golden-masters.version>
         <qits.certificates-golden-masters.version>2026.1218.144305</qits.certificates-golden-masters.version>
         <qits.projects-goservice-golden-masters.version>2026.1219.134936</qits.projects-goservice-golden-masters.version>
@@ -133,7 +133,7 @@
         <qits.artifacts-service-pacts-qits-deployments-service.version>2026.1018.153037</qits.artifacts-service-pacts-qits-deployments-service.version>
         <qits.release-service-pacts-qits-deployments-service.version>2026.1216.153451</qits.release-service-pacts-qits-deployments-service.version>
         <!-- The one golden-master reader for Java consumers, from qits-integrations-quarkus. -->
-        <qits.pact-consumer.version>2026.1205.2328</qits.pact-consumer.version>
+        <qits.pact-consumer.version>2026.1219.153740</qits.pact-consumer.version>
         <qits.maven.repository.url>https://registry.qits.wohlben.eu/artifacts/maven/maven</qits.maven.repository.url>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -181,7 +181,7 @@
         <qits.ingress-core.version>2026.1216.92249</qits.ingress-core.version>
         <!-- qits-certificates-client (qits-3258): the public certificate held in memory, fetched
              from qits-certificates and served per handshake, so a new one needs no restart. -->
-        <qits.certificates-client.version>2026.1216.112301</qits.certificates-client.version>
+        <qits.certificates-client.version>2026.1219.155048</qits.certificates-client.version>
     </properties>
 
     <dependencyManagement>
