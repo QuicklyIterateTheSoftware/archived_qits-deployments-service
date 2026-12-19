@@ -3835,10 +3835,14 @@ class SwarmDeploymentDriverTest {
   @Test
   void anUpdateRestatesNoneOfTheDeclaredShape() {
     // Exactly the extras' rule: a service keeps the mounts, ports and attachments it was created
-    // with, and an update states the image, the identity, the policy and the environment.
-    List<String> argv =
-        driver().buildUpdateArgv(withShape(spec(), edgeShape()), "dev-qits-gateway");
+    // with, and an update states the image, the identity, the policy and the environment. The
+    // live service already holds the declared bind, so there is nothing to add (qits-4242).
+    SwarmDeploymentDriver driver = driver();
+    cli.script("ContainerSpec.Mounts", result(0, "/var/run/docker.sock|/var/run/docker.sock\n"));
+    List<String> argv = driver.buildUpdateArgv(withShape(spec(), edgeShape()), "dev-qits-gateway");
 
+    assertFalse(argv.contains("--mount-add"), argv.toString());
+    assertFalse(argv.contains("--group-add"), argv.toString());
     assertTrue(argv.stream().noneMatch(argument -> argument.equals("--mount")), argv.toString());
     assertTrue(argv.stream().noneMatch(argument -> argument.equals("--publish")), argv.toString());
     assertTrue(argv.stream().noneMatch(argument -> argument.equals("--group")), argv.toString());
@@ -3888,6 +3892,174 @@ class SwarmDeploymentDriverTest {
     assertEquals(DeploymentDriver.ApplyOutcome.APPLIED, applied.outcome());
     assertTrue(cli.matching("service rm").isEmpty(), cli.calls.toString());
     assertFalse(cli.matching("service update").isEmpty(), "the ordinary update path");
+  }
+
+  // --- a declared bind reaches a LIVE service by a rolling --mount-add (qits-4242) -------------
+
+  /** qits-3830's bind: the host's cgroup tree, read-only. */
+  private static DeclaredShape cgroupShape() {
+    return new DeclaredShape(
+        List.of(
+            new ServiceExtras.Mount(
+                ServiceExtras.MountKind.BIND, "/sys/fs/cgroup", "/qits/host-cgroup", true)),
+        List.of(),
+        List.of());
+  }
+
+  private static final String CGROUP_SPELLING =
+      "type=bind,source=/sys/fs/cgroup,target=/qits/host-cgroup,readonly";
+
+  @Test
+  void aReleaseAddingABindToALiveServiceDeploysItWithTheBindMounted() {
+    // Criterion 1: qits-system-goservice-rr-29 declared the cgroup bind and the in-place update
+    // never carried it. Now the update adds it, rolling, and nothing is recreated.
+    SwarmDeploymentDriver driver = driver();
+    cli.script("--format {{.ID}} dev-qits-gateway", result(0, "svc123"));
+    cli.script("--format {{.ID}} qits_dev-qits-gateway", result(1, "no such service"));
+    cli.script("ContainerSpec.Mounts", result(0, "qits-gateway-data|/data\n"));
+
+    DeploymentDriver.ApplyResult applied = driver.apply(withShape(spec(), cgroupShape()));
+
+    assertEquals(DeploymentDriver.ApplyOutcome.APPLIED, applied.outcome());
+    assertTrue(cli.matching("service rm").isEmpty(), "a rolling update, not a recreate");
+    assertTrue(cli.matching("service create").isEmpty(), cli.calls.toString());
+    List<String> update = cli.matching("service update");
+    assertEquals(List.of(CGROUP_SPELLING), after(update, "--mount-add"), update.toString());
+    assertFalse(update.contains("--mount-rm"), "/data is kept: " + update);
+    assertEquals("dev-qits-gateway", update.get(update.size() - 1), "the service is the last token");
+  }
+
+  @Test
+  void theAddedBindIsSpelledExactlyAsTheCreateSpellsIt() {
+    // Same source, same target, same read-only flag: the update's --mount-add value is the
+    // create's --mount value, byte for byte.
+    SwarmDeploymentDriver driver = driver();
+    DeploymentDriver.ServiceSpec spec = withShape(spec(), cgroupShape());
+    List<String> create = driver.buildCreateArgv(spec, "dev-qits-gateway", List.of("qits-net"));
+    cli.script("ContainerSpec.Mounts", result(0, ""));
+    List<String> update = driver.buildUpdateArgv(spec, "dev-qits-gateway");
+
+    assertEquals(after(create, "--mount"), after(update, "--mount-add"), update.toString());
+    assertEquals(List.of(CGROUP_SPELLING), after(update, "--mount-add"));
+  }
+
+  @Test
+  void aReleaseWhoseBindsTheLiveServiceHasUpdatesItInPlace() {
+    // Criterion 2: every later deployment, once the bind is live, is an ordinary update with no
+    // mount stated at all.
+    SwarmDeploymentDriver driver = driver();
+    cli.script("--format {{.ID}} dev-qits-gateway", result(0, "svc123"));
+    cli.script("--format {{.ID}} qits_dev-qits-gateway", result(1, "no such service"));
+    cli.script("ContainerSpec.Mounts", result(0, "/sys/fs/cgroup|/qits/host-cgroup\n"));
+
+    DeploymentDriver.ApplyResult applied = driver.apply(withShape(spec(), cgroupShape()));
+
+    assertEquals(DeploymentDriver.ApplyOutcome.APPLIED, applied.outcome());
+    assertTrue(cli.matching("service rm").isEmpty(), cli.calls.toString());
+    List<String> update = cli.matching("service update");
+    assertFalse(update.isEmpty(), "the ordinary update path");
+    assertFalse(update.contains("--mount-add"), update.toString());
+    assertFalse(update.contains("--mount-rm"), update.toString());
+  }
+
+  @Test
+  void aLiveTargetFromAnotherSourceIsNeitherReplacedNorDoubled() {
+    // By target: a mount already at the target stays as it is, and a second one there would be a
+    // spec swarm refuses.
+    SwarmDeploymentDriver driver = driver();
+    cli.script("ContainerSpec.Mounts", result(0, "/somewhere/else|/qits/host-cgroup\n"));
+    List<String> update =
+        driver.buildUpdateArgv(withShape(spec(), cgroupShape()), "dev-qits-gateway");
+
+    assertFalse(update.contains("--mount-add"), update.toString());
+    assertFalse(update.contains("--mount-rm"), update.toString());
+  }
+
+  @Test
+  void aBindRemovedFromTheDeclarationStaysOnTheLiveService() {
+    // Criterion 3: one-directional, as volumes and aliases are. The repository stopped declaring
+    // the bind; the deployer neither removes it nor recreates over it.
+    SwarmDeploymentDriver driver = driver();
+    cli.script("--format {{.ID}} dev-qits-gateway", result(0, "svc123"));
+    cli.script("--format {{.ID}} qits_dev-qits-gateway", result(1, "no such service"));
+    cli.script(
+        "ContainerSpec.Mounts",
+        result(0, "/sys/fs/cgroup|/qits/host-cgroup\nqits-gateway-data|/data\n"));
+
+    DeploymentDriver.ApplyResult applied = driver.apply(withShape(spec(), DeclaredShape.NONE));
+
+    assertEquals(DeploymentDriver.ApplyOutcome.APPLIED, applied.outcome());
+    assertTrue(cli.matching("service rm").isEmpty(), cli.calls.toString());
+    List<String> update = cli.matching("service update");
+    assertFalse(update.isEmpty(), "the ordinary update path");
+    assertFalse(update.contains("--mount-rm"), update.toString());
+    assertFalse(update.contains("--mount-add"), update.toString());
+  }
+
+  @Test
+  void anAddedSocketBindBringsTheSocketsGroup() throws IOException {
+    // The create's --group for the socket, as the update's --group-add: a socket without the
+    // permission to use it is a bind that did not arrive.
+    SwarmDeploymentDriver driver = driver();
+    String gid = fakeSocketGid(driver);
+    cli.script("ContainerSpec.Mounts", result(0, ""));
+    DeclaredShape socket =
+        new DeclaredShape(
+            List.of(
+                new ServiceExtras.Mount(
+                    ServiceExtras.MountKind.BIND,
+                    "/var/run/docker.sock",
+                    "/var/run/docker.sock",
+                    false)),
+            List.of(),
+            List.of());
+
+    List<String> update = driver.buildUpdateArgv(withShape(spec(), socket), "dev-qits-gateway");
+
+    assertEquals(
+        List.of("type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock"),
+        after(update, "--mount-add"),
+        update.toString());
+    assertEquals(List.of(gid), after(update, "--group-add"), update.toString());
+    // Any other bind earns no group.
+    cli.script("ContainerSpec.Mounts", result(0, ""));
+    List<String> cgroup =
+        driver.buildUpdateArgv(withShape(spec(), cgroupShape()), "dev-qits-gateway");
+    assertFalse(cgroup.contains("--group-add"), cgroup.toString());
+  }
+
+  @Test
+  void aBindOnADeclaredVolumesTargetIsNotAdded() {
+    // The create drops it there, so the update does too.
+    List<DeploymentDriver.VolumeMount> volumes =
+        List.of(new DeploymentDriver.VolumeMount("qits-gateway-cg", "/qits/host-cgroup", false));
+    DeploymentDriver.ServiceSpec spec = withShape(spec(volumes), cgroupShape());
+    assertEquals(List.of(), SwarmDeploymentDriver.declaredBindAdditions(spec, List.of()));
+  }
+
+  @Test
+  void aMountReadThatCannotAnswerAddsNothing() {
+    SwarmDeploymentDriver driver = driver();
+    cli.script("ContainerSpec.Mounts", result(1, "Error: No such service"));
+    List<String> update =
+        driver.buildUpdateArgv(withShape(spec(), cgroupShape()), "dev-qits-gateway");
+    assertFalse(update.contains("--mount-add"), update.toString());
+  }
+
+  @Test
+  void theDeployersOwnSelfUpdateAddsADeclaredBindToo() {
+    // The deployer is never recreated, so the rolling add is the only way a bind reaches it.
+    SwarmDeploymentDriver driver = driver();
+    driver.hostnameFile = hostnameFile("this-task-container");
+    cli.script("--format {{.ID}}", result(0, "svc123"));
+    cli.script("Config.Labels", result(0, "qits_dev-qits-gateway"));
+    cli.script("ContainerSpec.Mounts", result(0, ""));
+
+    DeploymentDriver.ApplyResult applied = driver.apply(withShape(spec(), cgroupShape()));
+
+    assertEquals(DeploymentDriver.ApplyOutcome.HANDED_OFF, applied.outcome());
+    List<String> update = cli.matching("service update");
+    assertEquals(List.of(CGROUP_SPELLING), after(update, "--mount-add"), update.toString());
   }
 
   // --- renamed_from: the predecessor's wire address as a derived alias (qits-1399) -------------

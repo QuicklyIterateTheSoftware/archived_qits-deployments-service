@@ -125,8 +125,10 @@ import org.jboss.logging.Logger;
  * intent swarm cannot express — a publish bound to an ip — is refused rather than widened. The
  * repository's own {@code binds:}, {@code publishes:} and {@code aliases:} ({@link DeclaredShape})
  * are folded into the same statement first, the declaration winning wherever both name one target,
- * port or alias — see {@link #shapeOf}. They follow the extras' rules exactly: rendered by the
- * create only, and a declared alias missing from a live service forces the recreate.
+ * port or alias — see {@link #shapeOf}. Publishes follow the extras' rules exactly: rendered by
+ * the create only. A declared alias missing from a live service forces the recreate. A declared
+ * BIND missing from a live service — by target — is added by the update itself, a rolling {@code
+ * --mount-add} spelled as the create spells it (qits-4242): see {@link #declaredBindAdditions}.
  *
  * <p><b>There is no plane to read at all.</b> Every spec that reaches this class carries a tier, the
  * environment label and {@code QITS_ENVIRONMENT} are written for all of them, the wire alias is
@@ -4175,7 +4177,8 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
                     "--label-add",
                     absentLabels(spec)),
                 mounts.removals()),
-            mounts.additions()),
+            mounts.additions(),
+            mounts.groupAdditions()),
         spec,
         name);
   }
@@ -4268,6 +4271,13 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
    * #RETIRED_MOUNT_TARGETS} the live service carries and nothing it is deployed with states any
    * more is {@code --mount-rm}'d — {@link #retiredMountRemovals}. A named list, never a diff.
    *
+   * <p><b>A declared BIND the live service lacks is added here</b> (qits-4242), by a rolling {@code
+   * --mount-add} — {@link #declaredBindAdditions}. Only a target the live service has no mount at
+   * at all, so nothing is ever stated twice, and never the reverse: a bind a repository stopped
+   * declaring stays on the live service. Rolling rather than a recreate because a bind is host
+   * state rather than data, so there is nothing for a {@code service rm} to put right, and the
+   * update keeps the service's VIP, its writable layer and its {@code update_order}.
+   *
    * <p><b>A declared volume that is missing does not change that — it means this argv is never
    * built.</b> {@link #apply} asks the question before it chooses, and a volume the live service
    * lacks makes the deployment a {@code service rm} and a {@link #buildCreateArgv}. Nothing was
@@ -4354,14 +4364,15 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
                     "--label-add",
                     absentLabels(spec)),
                 mounts.removals()),
-            mounts.additions()),
+            mounts.additions(),
+            mounts.groupAdditions()),
         spec,
         name);
   }
 
   /**
-   * The {@link #RETIRED_MOUNT_TARGETS} the live service still carries, for {@code --mount-rm} —
-   * asked by both update argvs, the deployer's own included, since the seed-era volume sits on the
+   * The {@link #RETIRED_MOUNT_TARGETS} the live service still carries, for {@code --mount-rm}, and
+   * the declared binds it lacks, for {@code --mount-add} (qits-4242) — asked by both update argvs, the deployer's own included, since the seed-era volume sits on the
    * deployer too. One inspect per update; an inspect that cannot answer removes nothing, with a
    * WARN, and the next deployment asks again. The extras snapshot is read only when there is a
    * candidate, so a service without the retired mount costs exactly that inspect.
@@ -4371,8 +4382,8 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
         run(SwarmArgv.serviceInspect(runtime, name, SPEC_MOUNTS_FORMAT), INSPECT_TIMEOUT);
     if (inspected.exitCode() != 0 || inspected.timedOut()) {
       LOG.warnf(
-          "Could not read the mounts of %s, so a retired mount it may still carry stays one more"
-              + " deployment: %s",
+          "Could not read the mounts of %s, so a retired mount it may still carry stays and a"
+              + " declared bind it may lack is not added, one more deployment: %s",
           name, inspected.output());
       return MountDelta.NONE;
     }
@@ -4421,7 +4432,64 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
           name, TLS_MOUNT_TARGET);
     }
     removals.addAll(tls.removals());
-    return new MountDelta(List.copyOf(removals), List.of());
+    // A declared bind whose target the live service lacks is added by a rolling --mount-add
+    // (qits-4242), spelled exactly as the create spells it. One-directional, like the volumes and
+    // aliases: a live mount nothing declares is never touched here, and a target the live service
+    // already holds — from whatever source — is left as it is.
+    List<ServiceExtras.Mount> binds = declaredBindAdditions(spec, live);
+    List<String> additions = new ArrayList<>();
+    List<String> groups = new ArrayList<>();
+    for (ServiceExtras.Mount bind : binds) {
+      LOG.infof(
+          "%s declares the bind %s at %s%s and the live service does not have it; it is added by a"
+              + " rolling update",
+          name, bind.source(), bind.target(), bind.readOnly() ? " (read-only)" : "");
+      additions.add(swarmMount(bind).spelling());
+      if (DeclaredShape.DOCKER_SOCKET.equals(bind.source())) {
+        // The create's withSocketGroup, for the one bind that needs a permission to be usable.
+        String gid = socketGroup();
+        if (gid != null && !groups.contains(gid)) {
+          groups.add(gid);
+        }
+      }
+    }
+    return new MountDelta(List.copyOf(removals), List.copyOf(additions), List.copyOf(groups));
+  }
+
+  /**
+   * The repository's declared {@code binds:} that the live service ({@link #SPEC_MOUNTS_FORMAT}
+   * lines) has no mount at, by TARGET (qits-4242) — what an update adds by {@code --mount-add}.
+   * A bind on a target the repository's own {@code volumes:} hold is skipped, exactly as the create
+   * drops it ({@link #extras}). Package-private for the argv test.
+   */
+  static List<ServiceExtras.Mount> declaredBindAdditions(ServiceSpec spec, List<String> liveMounts) {
+    Set<String> liveTargets = new HashSet<>();
+    for (String line : liveMounts) {
+      int bar = line.lastIndexOf('|');
+      String target = bar < 0 ? line.strip() : line.substring(bar + 1).strip();
+      if (!target.isEmpty()) {
+        liveTargets.add(target);
+      }
+    }
+    List<ServiceExtras.Mount> additions = new ArrayList<>();
+    for (ServiceExtras.Mount bind : spec.shape().binds()) {
+      if (!liveTargets.contains(bind.target()) && !volumesDeclare(spec, bind.target())) {
+        liveTargets.add(bind.target());
+        additions.add(bind);
+      }
+    }
+    return List.copyOf(additions);
+  }
+
+  /** One config or declared mount in swarm's words — the one spelling create and update share. */
+  private static Mount swarmMount(ServiceExtras.Mount mount) {
+    // Swarm names the kind rather than inferring it from a leading slash, which is what config
+    // states — so this is a spelling, not a decision.
+    return new Mount(
+        mount.kind().name().toLowerCase(Locale.ROOT),
+        mount.source(),
+        mount.target(),
+        mount.readOnly());
   }
 
   /**
@@ -4528,9 +4596,12 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
     return new TlsDelta(List.of(TLS_MOUNT_TARGET));
   }
 
-  /** What one update adds to and removes from a live service's mounts, by target. */
-  record MountDelta(List<String> removals, List<String> additions) {
-    static final MountDelta NONE = new MountDelta(List.of(), List.of());
+  /**
+   * What one update adds to and removes from a live service's mounts, by target, and the groups an
+   * added bind needs ({@code --group-add}: the docker socket's, as the create's {@code --group}).
+   */
+  record MountDelta(List<String> removals, List<String> additions, List<String> groupAdditions) {
+    static final MountDelta NONE = new MountDelta(List.of(), List.of(), List.of());
   }
 
   /** The source of the live mount at {@code target}, or null when there is none. */
@@ -4544,8 +4615,13 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
     return null;
   }
 
-  /** {@code argv} with {@code --mount-add <spelling>} per addition, right after {@code --detach}. */
-  static List<String> withMountAdditions(List<String> argv, List<String> additions) {
+  /**
+   * {@code argv} with {@code --mount-add <spelling>} per addition and {@code --group-add <gid>} per
+   * group an added bind needs, right after {@code --detach}.
+   */
+  static List<String> withMountAdditions(
+      List<String> argv, List<String> additions, List<String> groups) {
+    argv = withFlagsAfterDetach(argv, "--group-add", groups);
     if (additions.isEmpty()) {
       return argv;
     }
@@ -5733,14 +5809,7 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
         // --mounts for one target is not a duplicate swarm tolerates: it refuses the create.
         continue;
       }
-      // Swarm names the kind rather than inferring it from a leading slash, which is what config
-      // states — so this is a spelling, not a decision.
-      service.mount(
-          new Mount(
-              mount.kind().name().toLowerCase(Locale.ROOT),
-              mount.source(),
-              mount.target(),
-              mount.readOnly()));
+      service.mount(swarmMount(mount));
     }
     for (ServiceExtras.Publish publish : extras.publishes()) {
       // The mode is the repository's `publish_mode`, and it defaults to host: the task binds the
