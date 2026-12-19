@@ -111,12 +111,12 @@
         <pact.version>4.7.5</pact.version>
         <!-- THE PROVIDERS' GOLDEN MASTERS, test scope: what each provider records for its states,
              read by the consumer pacts. Moves like every internal pin. -->
-        <qits.idp-golden-masters.version>2026.1218.200539</qits.idp-golden-masters.version>
-        <qits.githost-golden-masters.version>2026.1217.92235</qits.githost-golden-masters.version>
+        <qits.idp-golden-masters.version>2026.1219.212634</qits.idp-golden-masters.version>
+        <qits.githost-golden-masters.version>2026.1219.203635</qits.githost-golden-masters.version>
         <qits.artifacts-goservice-golden-masters.version>2026.1219.154657</qits.artifacts-goservice-golden-masters.version>
         <qits.egress-golden-masters.version>2026.1211.111848</qits.egress-golden-masters.version>
         <qits.certificates-golden-masters.version>2026.1218.144305</qits.certificates-golden-masters.version>
-        <qits.projects-goservice-golden-masters.version>2026.1219.134936</qits.projects-goservice-golden-masters.version>
+        <qits.projects-goservice-golden-masters.version>2026.1219.210801</qits.projects-goservice-golden-masters.version>
         <qits.release-golden-masters.version>2026.1218.200555</qits.release-golden-masters.version>
         <!-- THE CONSUMER PACTS ConsumerPactVerificationTest verifies (qits-1149): one jar per consumer
              that commits `pacts/<consumer>_qits-deployments-service.json`, test scope. Exact pins;
