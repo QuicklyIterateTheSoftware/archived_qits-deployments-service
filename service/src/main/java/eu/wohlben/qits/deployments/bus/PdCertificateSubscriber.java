@@ -1,6 +1,7 @@
 package eu.wohlben.qits.deployments.bus;
 
 import eu.wohlben.qits.deployments.deployments.control.CertificateRollout;
+import eu.wohlben.qits.deployments.deployments.control.DeploymentsGoToggle;
 import eu.wohlben.qits.eventstream.QitsDurableEventListener;
 import eu.wohlben.qits.eventstream.control.CanonicalJson;
 import eu.wohlben.qits.eventstream.control.EventFrame;
@@ -65,6 +66,8 @@ public class PdCertificateSubscriber implements QitsDurableEventListener {
 
   @Inject CertificateRollout rollout;
 
+  @Inject DeploymentsGoToggle goToggle;
+
   @Override
   public String consumerId() {
     return CONSUMER_ID;
@@ -82,6 +85,12 @@ public class PdCertificateSubscriber implements QitsDurableEventListener {
 
   @Override
   public void onFrame(EventFrame frame) {
+    if (goToggle != null && goToggle.goActive()) {
+      LOG.debugf(
+          "%s %s skipped by Java subscriber because %s is active",
+          frame.name(), frame.id(), DeploymentsGoToggle.SLUG);
+      return;
+    }
     try {
       if (ISSUED.equals(frame.name())) {
         CertificateIssuedPayload issued =

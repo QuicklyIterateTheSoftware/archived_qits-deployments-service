@@ -52,6 +52,8 @@ public class PublicNameRollout {
   @Inject EnvironmentService environments;
   @Inject PublicClaimTables tables;
   @Inject DatabaseMoves databaseMoves;
+  @Inject DeploymentsGoToggle goToggle;
+  @Inject DeployExecutionLock executionLock;
 
   @ConfigProperty(name = INTERVAL_KEY, defaultValue = "PT1M")
   Duration interval;
@@ -94,6 +96,25 @@ public class PublicNameRollout {
 
   /** Compares every live {@code public_name} service; queues a redeploy for each out of date. */
   public void check() {
+    if (goToggle != null && goToggle.goActive()) {
+      LOG.debugf("Skipping public-name rollout because %s is active", DeploymentsGoToggle.SLUG);
+      return;
+    }
+    Runnable work =
+        () -> {
+          if (goToggle != null && goToggle.goActive()) {
+            return;
+          }
+          doCheck();
+        };
+    if (executionLock == null) {
+      work.run();
+    } else {
+      executionLock.runLocked(work);
+    }
+  }
+
+  private void doCheck() {
     try {
       List<Target> targets = targets();
       if (targets.isEmpty()) {

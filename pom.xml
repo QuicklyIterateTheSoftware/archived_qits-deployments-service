@@ -118,6 +118,7 @@
         <qits.certificates-golden-masters.version>2026.1218.144305</qits.certificates-golden-masters.version>
         <qits.projects-goservice-golden-masters.version>2026.1219.210801</qits.projects-goservice-golden-masters.version>
         <qits.release-golden-masters.version>2026.1218.200555</qits.release-golden-masters.version>
+        <qits.toggles-golden-masters.version>2026.1220.160704</qits.toggles-golden-masters.version>
         <!-- THE CONSUMER PACTS ConsumerPactVerificationTest verifies (qits-1149): one jar per consumer
              that commits `pacts/<consumer>_qits-deployments-service.json`, test scope. Exact pins;
              qits-maintenance bumps each when its consumer releases a changed pact. -->
@@ -389,6 +390,12 @@
                 <groupId>${project.groupId}</groupId>
                 <artifactId>qits-release-golden-masters</artifactId>
                 <version>${qits.release-golden-masters.version}</version>
+            </dependency>
+            <dependency>
+                <!-- qits-toggles' recorded answers (deployments-go-active cutover toggle, qits-4275). -->
+                <groupId>${project.groupId}</groupId>
+                <artifactId>qits-toggles-golden-masters</artifactId>
+                <version>${qits.toggles-golden-masters.version}</version>
             </dependency>
             <dependency>
                 <groupId>${project.groupId}</groupId>

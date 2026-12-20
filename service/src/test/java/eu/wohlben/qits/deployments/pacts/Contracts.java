@@ -29,6 +29,8 @@ import eu.wohlben.qits.deployments.projectshost.HttpHoldIssueDesk;
 import eu.wohlben.qits.deployments.projectshost.HttpProjectDirectory;
 import eu.wohlben.qits.deployments.deployments.control.HoldIssueDesk;
 import eu.wohlben.qits.deployments.projectshost.ProjectDirectories;
+import eu.wohlben.qits.deployments.toggleshost.DeploymentsGoToggles;
+import eu.wohlben.qits.deployments.toggleshost.HttpDeploymentsGoToggle;
 import eu.wohlben.qits.certificates.client.CertificatesApi;
 import eu.wohlben.qits.pact.consumer.ConsumerPact;
 import eu.wohlben.qits.pact.consumer.GoldenInteraction;
@@ -923,8 +925,32 @@ public final class Contracts {
                               recorded.params().get("repoId"),
                               recorded.params().get("requestId")))));
 
+  // --- qits-toggles ----------------------------------------------------------------------------
+
+  static final GoldenMasters TOGGLES_MASTERS =
+      GoldenMasters.of("qits-toggles-service", "qits-toggles");
+
+  static final String TOGGLE_DEPLOYMENTS_GO_ACTIVE_IS_DECLARED =
+      "toggle deployments-go-active is declared";
+
+  public static final Contract TOGGLES =
+      Contract.of(
+          TOGGLES_MASTERS,
+          Check.of(
+              HttpDeploymentsGoToggle.class,
+              "goActive",
+              GoldenInteraction.of(
+                      Trigger.schedule("the deployments-go-active toggle poll"),
+                      TOGGLE_DEPLOYMENTS_GO_ACTIVE_IS_DECLARED,
+                      "getToggleBoolean")
+                  .consumes("$"),
+              (url, recorded) ->
+                  assertFalse(
+                      DeploymentsGoToggles.at(url + "/toggles/api").goActive(),
+                      "deployments-go-active defaults to false")));
+
   /** Every contract this repository holds. */
   public static List<Contract> all() {
-    return List.of(IDP, GITHOST, ARTIFACTS, EGRESS, CERTIFICATES, PROJECTS, RELEASE);
+    return List.of(IDP, GITHOST, ARTIFACTS, EGRESS, CERTIFICATES, PROJECTS, RELEASE, TOGGLES);
   }
 }
