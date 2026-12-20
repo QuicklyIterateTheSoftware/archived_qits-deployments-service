@@ -24,8 +24,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * qits-2234: a {@code FAILED} deployment the observation pass finds serving its own image is
- * announced {@code DeploymentActive}, once — the cutover that would have said it never ran, and a
+ * qits-2234, qits-4270: a demoted deployment ({@code FAILED}, {@code GONE} or {@code
+ * SCALED_TO_ZERO}) the observation pass finds serving its own image is announced {@code
+ * DeploymentActive}, once per recovery — the cutover that would have said it never ran, and a
  * release request's deployment gate waits on exactly that event. Live on 2026-11-14:
  * dev-qits-maintenance ended FAILED after its database move, was recovered by observation in the
  * same second, and nothing ever told the release request it was live.
@@ -107,22 +108,66 @@ public class PdObservedRecoveryPublishTest {
   }
 
   @Test
-  public void aGoneRowThatCameBackIsNotAnnouncedAgain() {
-    // GONE was ACTIVE once, and announced at its cutover.
+  public void aGoneRowThatCameBackIsAnnouncedOncePerRecovery() {
+    // qits-4270, live on 2026-12-20: qprgs-rr-75's deployment cut over, the outbox gave its
+    // DeploymentActive up after qits-events answered 500 five times through a full disk, the
+    // container died (GONE) and came back. GONE says the row was ACTIVE once, not that anybody
+    // heard it, so the recovery says it again — and the release request's gate hears it.
     String environmentId = createEnvironment("obs-pub-gone");
+    UUID cause = UUID.randomUUID();
     String gone =
         deployment(
-            "qits-obs-pub-gone",
-            environmentId,
-            PdDeploymentStatus.GONE,
-            "obs-pub-gone-svc",
-            UUID.randomUUID());
+            "qits-obs-pub-gone", environmentId, PdDeploymentStatus.GONE, "obs-pub-gone-svc", cause);
     driver.scriptObservation("obs-pub-gone-svc", "running/healthy");
     driver.scriptRunningImage("obs-pub-gone-svc", image(VERSION));
 
     observer.observeOnce();
 
     assertEquals("ACTIVE", statusOf(gone));
+    List<OutboxEvent> active = activesOf(gone);
+    assertEquals(1, active.size(), "one DeploymentActive for the recovery: " + active);
+    String payload = active.get(0).payload;
+    assertTrue(payload.contains("\"version\":\"" + VERSION + "\""), payload);
+    assertEquals(cause.toString(), active.get(0).parentId, "the build's trace edge is kept");
+
+    observer.observeOnce();
+    assertEquals(1, activesOf(gone).size(), "a row that stays ACTIVE is not announced again");
+  }
+
+  @Test
+  public void aScaledToZeroRowScaledBackUpIsAnnounced() {
+    String environmentId = createEnvironment("obs-pub-paused");
+    String paused =
+        deployment(
+            "qits-obs-pub-paused",
+            environmentId,
+            PdDeploymentStatus.SCALED_TO_ZERO,
+            "obs-pub-paused-svc",
+            UUID.randomUUID());
+    driver.scriptObservation("obs-pub-paused-svc", "running/healthy");
+    driver.scriptRunningImage("obs-pub-paused-svc", image(VERSION));
+
+    observer.observeOnce();
+
+    assertEquals("ACTIVE", statusOf(paused));
+    assertEquals(1, activesOf(paused).size());
+  }
+
+  @Test
+  public void aGoneRowWhoseServiceRunsAnotherImageIsNotAnnounced() {
+    String environmentId = createEnvironment("obs-pub-gone-foreign");
+    String gone =
+        deployment(
+            "qits-obs-pub-gone-foreign",
+            environmentId,
+            PdDeploymentStatus.GONE,
+            "obs-pub-gone-foreign-svc",
+            UUID.randomUUID());
+    driver.scriptObservation("obs-pub-gone-foreign-svc", "running/healthy");
+    driver.scriptRunningImage("obs-pub-gone-foreign-svc", image("2026.1101.1"));
+
+    observer.observeOnce();
+
     assertEquals(0, activesOf(gone).size());
   }
 

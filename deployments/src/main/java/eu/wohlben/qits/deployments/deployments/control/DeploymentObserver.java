@@ -120,11 +120,11 @@ public class DeploymentObserver {
   @Inject PdDeploymentRepository deployments;
   @Inject DeploymentDriver driver;
 
-  /** The announcement a recovered {@code FAILED} row owes — see {@link DeployService#announceRecovered}. */
+  /** The announcement every recovered row owes — see {@link DeployService#announceRecovered}. */
   @Inject DeployService deployService;
 
-  /** What one recovery bracket did: the rows it retired, and whether the row it flipped was FAILED. */
-  private record Recovery(List<String> retired, boolean fromFailed) {}
+  /** What one recovery bracket did: the rows it retired, and whether it flipped the row at all. */
+  private record Recovery(List<String> retired, boolean flipped) {}
 
   /**
    * Consecutive dead observations per deployment id. In memory on purpose: it is a debounce, not a
@@ -252,7 +252,6 @@ public class DeploymentObserver {
                 // deleted, or already settled by a deployment
                 return new Recovery(List.of(), false);
               }
-              boolean fromFailed = row.status == PdDeploymentStatus.FAILED;
               List<String> stale = new ArrayList<>();
               for (PdDeployment previous :
                   deployments.listActiveByApplication(
@@ -272,7 +271,7 @@ public class DeploymentObserver {
               // Flushed, a lost connection is a body failure — certainly not committed, so safe to
               // run again.
               deployments.flush();
-              return new Recovery(List.copyOf(stale), fromFailed);
+              return new Recovery(List.copyOf(stale), true);
             },
             CUTOVER_BUDGET);
     List<String> retired = recovery.retired();
@@ -282,11 +281,15 @@ public class DeploymentObserver {
         candidate.containerName(),
         describe(observed),
         retired.isEmpty() ? "" : " (retired " + retired.size() + " row(s) it never decommissioned)");
-    if (recovery.fromFailed()) {
-      // A FAILED deployment never reached its cutover's DeploymentActive, so nobody has said it is
-      // live — and a release request's deployment gate waits on exactly that (qits-2234). Only the
-      // bracket that flipped the row gets here, so it is said once. GONE and SCALED_TO_ZERO rows
-      // were ACTIVE, and announced, before.
+    if (recovery.flipped()) {
+      // A FAILED deployment never reached its cutover's DeploymentActive (qits-2234), and a GONE or
+      // SCALED_TO_ZERO one was ACTIVE once but is not known to have been HEARD: the cutover's
+      // announcement can be lost for good — qits-4270, where qits-events answered 500 through a
+      // full disk, the outbox spent its refusal budget and gave the DeploymentActive up, and the
+      // container then died and came back. A release request's deployment gate waits on exactly
+      // that event and reads nothing else, so every recovery restates it; DeploymentActive is
+      // idempotent for every consumer (same deployment, same version, same snapshot). Only the
+      // bracket that flipped the row gets here, so it is said once per recovery.
       deployService.announceRecovered(candidate.deploymentId(), at);
     }
   }

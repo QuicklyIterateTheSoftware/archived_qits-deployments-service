@@ -1112,18 +1112,21 @@ public class DeployService implements ReleaseAnnouncements {
   }
 
   /**
-   * The {@code DeploymentActive} of a {@code FAILED} row that {@link DeploymentObserver} found
-   * serving and recovered (qits-2234) — announced exactly as {@link #announceAdopted} announces an
+   * The {@code DeploymentActive} of a demoted row — {@code FAILED}, {@code GONE} or {@code
+   * SCALED_TO_ZERO} — that {@link DeploymentObserver} found serving and recovered (qits-2234,
+   * qits-4270) — announced exactly as {@link #announceAdopted} announces an
    * adoption, off the row's own routing snapshot, because it is the same kind of statement: the
    * FIRST anybody makes about a deployment that went live. A deployment that ended {@code FAILED}
    * never reached the cutover's {@link #announceActive}, so without this a release request's
    * deployment gate waits forever on a version that is in fact serving — measured on 2026-11-14,
    * dev-qits-maintenance after its database move.
    *
-   * <p><b>Called once per deployment</b>: the observer calls it only from the bracket that flipped
-   * the row from {@code FAILED} to {@code ACTIVE}, which a second pass finds {@code ACTIVE} and
-   * leaves alone. A recovery from {@code GONE} or {@code SCALED_TO_ZERO} does not come here: those
-   * rows were {@code ACTIVE} once, and announced then.
+   * <p><b>Called once per recovery</b>: the observer calls it only from the bracket that flipped
+   * the row to {@code ACTIVE}, which a second pass finds {@code ACTIVE} and leaves alone. A {@code
+   * GONE} or {@code SCALED_TO_ZERO} row was {@code ACTIVE} once, but its cutover's announcement is
+   * not known to have arrived: qits-4270's was given up by the outbox after qits-events refused it
+   * five times through a full disk, and the row then died and came back, so nothing was ever heard.
+   * A restatement costs every consumer nothing — the same deployment, version and snapshot.
    *
    * <p><b>And only when the service runs the row's own image</b> — {@link #verdictOn}'s check. A
    * swarm service keeps its name across deployments, so a healthy task under the row's name may be

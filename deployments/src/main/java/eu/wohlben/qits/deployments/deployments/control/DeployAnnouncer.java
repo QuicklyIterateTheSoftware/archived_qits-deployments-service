@@ -48,13 +48,14 @@ import java.util.UUID;
  * which the outbox owns the event. That cost is paid on the deploy worker, between one deployment
  * and the next; anything slower than that does not belong behind this port.
  *
- * <p><b>What deliberately does NOT announce, yet.</b> {@link DeploymentObserver}'s later corrections
- * (an {@code ACTIVE} row demoted to {@code GONE}, a demoted row whose container is healthy after
- * all) and the startup sweep's verdicts — {@code ACTIVE} or {@code SUPERSEDED} — publish nothing:
- * they
- * restate a deployment's outcome minutes or hours later, and a consumer would need to know that the
- * second statement supersedes the first before either is useful. That is a second design and it is
- * not this one.
+ * <p><b>What deliberately does NOT announce, yet.</b> {@link DeploymentObserver}'s demotions (an
+ * {@code ACTIVE} row recorded {@code GONE} or {@code SCALED_TO_ZERO}) and the startup sweep's
+ * {@code SUPERSEDED} publish nothing: they restate a deployment's outcome minutes or hours later,
+ * and a consumer would need to know that the second statement supersedes the first before either is
+ * useful. That is a second design and it is not this one. The two ways a row comes to serve after
+ * its cutover DO announce {@link #onActive}: an adoption at startup, and a recovery by observation
+ * (qits-2234, qits-4270) — a {@code DeploymentActive} is idempotent for its consumers, and a release
+ * request's deployment gate waits on nothing else.
  */
 public interface DeployAnnouncer {
 
