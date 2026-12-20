@@ -56,6 +56,7 @@ class MachineGuardEnforcedTest {
   private static final String INTAKE = "/deployments/api/events/software-released";
   private static final String PINS = "/deployments/api/pins";
   private static final String CLAIMS = "/deployments/api/claims/idp-clients";
+  private static final String DATABASE_CLAIMS = "/deployments/api/claims/databases";
   private static final String REQUESTS = "/deployments/api/deployment-requests";
   private static final String REPOSITORY_ACTIVE = "/deployments/api/repositories/guarded-repo/active";
 
@@ -139,6 +140,7 @@ class MachineGuardEnforcedTest {
     given().when().get("/deployments/api/deployments?environmentId=whatever").then().statusCode(401);
     given().when().get(PINS).then().statusCode(401);
     given().when().get(CLAIMS).then().statusCode(401);
+    given().when().get(DATABASE_CLAIMS).then().statusCode(401);
     given().when().get(REPOSITORY_ACTIVE).then().statusCode(401);
   }
 
@@ -203,6 +205,7 @@ class MachineGuardEnforcedTest {
         .statusCode(403);
     given().header("Authorization", roleless).when().get(PINS).then().statusCode(403);
     given().header("Authorization", roleless).when().get(CLAIMS).then().statusCode(403);
+    given().header("Authorization", roleless).when().get(DATABASE_CLAIMS).then().statusCode(403);
     given().header("Authorization", roleless).when().get(REPOSITORY_ACTIVE).then().statusCode(403);
   }
 
@@ -297,6 +300,7 @@ class MachineGuardEnforcedTest {
 
     given().header("Authorization", machineBearer).when().get(PINS).then().statusCode(200);
     given().header("Authorization", machineBearer).when().get(CLAIMS).then().statusCode(200);
+    given().header("Authorization", machineBearer).when().get(DATABASE_CLAIMS).then().statusCode(200);
     given().header("Authorization", machineBearer).when().get(REPOSITORY_ACTIVE).then().statusCode(200);
 
     given()
@@ -332,6 +336,7 @@ class MachineGuardEnforcedTest {
         .statusCode(403);
     given().header("Authorization", adminGroups).when().get(PINS).then().statusCode(403);
     given().header("Authorization", adminGroups).when().get(CLAIMS).then().statusCode(403);
+    given().header("Authorization", adminGroups).when().get(DATABASE_CLAIMS).then().statusCode(403);
   }
 
   @Test

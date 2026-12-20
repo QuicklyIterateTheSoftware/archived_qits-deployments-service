@@ -890,6 +890,24 @@
       "dependsOn": [],
       "operations": [
         {
+          "operationId": "listDatabaseClaims",
+          "method": "GET",
+          "path": "/deployments/api/claims/databases",
+          "status": 200,
+          "file": "an-application-holding-a-database/listDatabaseClaims.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [
+              "$.claims[*].database",
+              "$.claims[*].applicationName",
+              "$.claims[*].environmentName",
+              "$.claims[*].roleName"
+            ],
+            "listFilteredTo": "$.claims"
+          }
+        },
+        {
           "operationId": "moveDatabase",
           "method": "POST",
           "path": "/deployments/api/database-moves",

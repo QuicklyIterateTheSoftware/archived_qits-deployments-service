@@ -496,6 +496,15 @@ class GoldenMasterRecordingTest {
               204,
               null,
               null),
+          // qits-4268: the database claims, qits-database-service's read for its metric labels.
+          new Interaction(
+              ProviderStates.AN_APPLICATION_HOLDING_A_DATABASE,
+              "listDatabaseClaims",
+              "GET",
+              "/deployments/api/claims/databases",
+              200,
+              "$.claims",
+              null),
           // qits-2175: the database move's three doors, for the CLI's `qits deployments database`.
           write(
               ProviderStates.AN_APPLICATION_HOLDING_A_DATABASE,

@@ -1091,6 +1091,38 @@ class DatabaseMovesTest {
   }
 
   @Test
+  void aMonitorRoleFromAPrivateDeployerIsProvisionedByAContainer() {
+    // qits-4268: the monitor arm takes the same container path as an owner role.
+    serversRunningIn("mv-mon");
+    driver.scriptOwnExposure(DeploymentDriver.Exposure.PRIVATE);
+
+    List<DeploymentDriver.ResourceBinding> bindings =
+        provisioning.ensureAll(
+            "qits-mvmon",
+            "mv-mon",
+            null,
+            DeploymentDriver.Exposure.PUBLIC,
+            List.of(
+                new ResourceProvisioning.Resolved(
+                    "stats", null, SpecSource.DeploymentSpec.ResourceSpec.Type.POSTGRESQL_MONITOR)),
+            null);
+
+    assertEquals(List.of(), provisioner.requests(), "the JDBC seam was not asked");
+    DatabaseContainers.OneShot provision = containers.shots("provision").get(0);
+    assertEquals("mv-mon-qits-oci-postgresql", provision.environment().get("PGHOST"));
+    String fresh = provision.secrets().get(DatabaseScripts.ROLE_PASSWORD);
+    assertNotNull(fresh);
+    assertFalse(provision.script().contains(fresh), "no password in the script");
+    assertTrue(provision.script().contains("GRANT pg_monitor TO qits_mvmon_monitor;"), provision.script());
+    assertTrue(provision.script().contains("CREATE EXTENSION IF NOT EXISTS pg_stat_statements"));
+    assertFalse(provision.script().contains("CREATE DATABASE"), "a monitor owns no database");
+    assertEquals(fresh, bindings.get(0).value("PASSWORD"));
+    assertEquals("qits_mvmon_monitor", bindings.get(0).value("USERNAME"));
+    assertEquals(
+        "jdbc:postgresql://mv-mon-qits-oci-postgresql:5432/postgres", bindings.get(0).value("URL"));
+  }
+
+  @Test
   void aPublicClaimFromAPublicDeployerStaysOnJdbc() {
     serversRunningIn("mv-pq");
     driver.scriptOwnExposure(DeploymentDriver.Exposure.PUBLIC);

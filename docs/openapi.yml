@@ -337,6 +337,29 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:desk
+  /deployments/api/claims/databases:
+    get:
+      summary: "Every provisioned postgres database with the application that owns\
+        \ it, ordered by database — qits-database-service's read for labelling its\
+        \ metrics"
+      operationId: listDatabaseClaims
+      responses:
+        "200":
+          description: One entry per pd_resource row of type postgresql; never a password
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListDatabaseClaimsResponse"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Pd Database Claim Controller
+      security:
+      - SecurityScheme:
+        - qits:system
+        - qits:agent
   /deployments/api/claims/idp-clients:
     get:
       summary: "Every idp-client row this component holds, ordered by clientId — qits-idp's\
@@ -1545,6 +1568,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PdApplicationDto"
+    ListDatabaseClaimsResponse:
+      type: object
+      properties:
+        claims:
+          type: array
+          items:
+            $ref: "#/components/schemas/PdDatabaseClaimDto"
     ListDecommissionsResponse:
       type: object
       properties:
@@ -1665,6 +1695,21 @@ components:
           type: string
         createdAt:
           $ref: "#/components/schemas/Instant"
+    PdDatabaseClaimDto:
+      type: object
+      properties:
+        database:
+          type: string
+        applicationName:
+          type: string
+        environmentName:
+          type: string
+        resourceName:
+          type: string
+        roleName:
+          type: string
+        server:
+          type: string
     PdDatabaseMoveDto:
       type: object
       properties:
@@ -2244,4 +2289,4 @@ components:
       description: Authentication
 info:
   title: qits-platform-deployments API
-  version: 2026.1216.115331
+  version: 2026.1219.215302

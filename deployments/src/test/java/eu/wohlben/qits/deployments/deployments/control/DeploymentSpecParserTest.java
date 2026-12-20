@@ -465,6 +465,31 @@ class DeploymentSpecParserTest {
   }
 
   @Test
+  void aMonitorResourceHasItsOwnTypeAndNoDatabase() {
+    // qits-4268: a pg_monitor role that owns no database.
+    assertEquals(
+        List.of(new ResourceSpec("stats", null, ResourceSpec.Type.POSTGRESQL_MONITOR)),
+        parse("resources: postgresql-monitor:stats\n").resources());
+    assertEquals(
+        List.of(
+            new ResourceSpec("db", null),
+            new ResourceSpec("stats", null, ResourceSpec.Type.POSTGRESQL_MONITOR),
+            new ResourceSpec("idp", null, ResourceSpec.Type.IDP_CLIENT)),
+        parse("resources: postgresql:db, postgresql-monitor:stats, idp:client\n").resources());
+  }
+
+  @Test
+  void aMonitorResourceRefusesADatabaseABadNameAndADuplicate() {
+    assertTrue(
+        messageOf("resources: postgresql-monitor:stats:qits_x\n").contains("owns no database"));
+    assertTrue(messageOf("resources: postgresql-monitor:Stats\n").contains("resources"));
+    assertTrue(messageOf("resources: postgresql-monitor:idp\n").contains("reserved"));
+    assertTrue(
+        messageOf("resources: postgresql:stats, postgresql-monitor:stats\n").contains("twice"));
+    assertTrue(messageOf("resources: mysql:db\n").contains("postgresql-monitor"));
+  }
+
+  @Test
   void idpAloneOrWithTheWrongSecondSegmentIsAnError() {
     assertTrue(messageOf("resources: idp\n").contains("resources"), "idp with no colon at all");
     assertTrue(messageOf("resources: idp:secret\n").contains("idp"), "idp knows only client");

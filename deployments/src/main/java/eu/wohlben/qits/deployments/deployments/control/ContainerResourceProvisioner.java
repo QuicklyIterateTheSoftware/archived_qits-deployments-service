@@ -60,7 +60,11 @@ public class ContainerResourceProvisioner implements ResourceProvisioner {
     String role;
     try {
       // Re-validated at the last moment, the JDBC provisioner's stance: DDL has no bind variables.
-      database = PdIdentifiers.requireDatabaseName(request.databaseName());
+      boolean monitor = request.kind() == Kind.MONITOR;
+      database =
+          monitor
+              ? MonitorSql.MAINTENANCE_DATABASE
+              : PdIdentifiers.requireDatabaseName(request.databaseName());
       role = PdIdentifiers.requireDatabaseName(request.roleName());
     } catch (RuntimeException e) {
       return new Result(false, null, "refused an identifier: " + e.getMessage());
@@ -99,7 +103,9 @@ public class ContainerResourceProvisioner implements ResourceProvisioner {
                     request.adminPassword(),
                     DatabaseScripts.ROLE_PASSWORD,
                     inEffect),
-                DatabaseScripts.provision(database, role, request.storedPassword() == null)),
+                request.kind() == Kind.MONITOR
+                    ? DatabaseScripts.monitor(role, request.storedPassword() == null)
+                    : DatabaseScripts.provision(database, role, request.storedPassword() == null)),
             TIMEOUT);
     if (!outcome.ok()) {
       return new Result(
@@ -113,8 +119,8 @@ public class ContainerResourceProvisioner implements ResourceProvisioner {
               + tail(outcome.output()));
     }
     LOG.infof(
-        "Ensured role and database %s on the %s postgres %s, from a one-shot on %s",
-        database, server.wire(), request.host(), admin.network(server));
+        "Ensured role %s and database %s on the %s postgres %s, from a one-shot on %s",
+        role, database, server.wire(), request.host(), admin.network(server));
     return new Result(true, inEffect, null);
   }
 

@@ -77,6 +77,20 @@ public class PdResourceRepository implements PanacheRepositoryBase<PdResource, S
    * reason: two applications deriving the same client id is a derivation bug, not a legitimate
    * share, and this is what a caller would ask to notice it.
    */
+  /** Every row whose login role is {@code roleName}, of any type (qits-4268). */
+  public List<PdResource> listByRole(String roleName) {
+    return list("roleName = ?1", roleName);
+  }
+
+  /**
+   * Every row of one type, ordered by database and then application (qits-4268): the database
+   * claims read.
+   */
+  public List<PdResource> listByTypeOrderedByDatabase(String resourceType) {
+    return list(
+        "resourceType = ?1 order by databaseName, applicationName, environmentName", resourceType);
+  }
+
   public List<PdResource> listByClientId(String clientId) {
     return list("clientId = ?1", clientId);
   }

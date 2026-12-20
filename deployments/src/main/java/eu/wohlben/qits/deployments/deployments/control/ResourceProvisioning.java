@@ -76,13 +76,16 @@ public class ResourceProvisioning {
    */
   static final int POSTGRES_PORT = 5432;
 
-  static final String RESOURCE_TYPE = "postgresql";
+  public static final String RESOURCE_TYPE = "postgresql";
 
   /**
    * The idp client's fixed resource name — reserved, because there is one idp per platform and
    * therefore nothing for a repository to name. {@code DeploymentSpecParser} refuses a repository
    * that tries to use it for a postgres resource instead.
    */
+  /** The registry type of a monitor role (qits-4268): {@code postgresql-monitor:<name>}. */
+  public static final String MONITOR_RESOURCE_TYPE = "postgresql-monitor";
+
   static final String IDP_RESOURCE_NAME = "idp";
 
   static final String IDP_RESOURCE_TYPE = "idp-client";
@@ -181,7 +184,8 @@ public class ResourceProvisioning {
     List<Resolved> resolved = new ArrayList<>();
     Set<String> databases = new HashSet<>();
     for (ResourceSpec spec : declared) {
-      if (spec.type() == ResourceSpec.Type.IDP_CLIENT) {
+      if (spec.type() == ResourceSpec.Type.IDP_CLIENT
+          || spec.type() == ResourceSpec.Type.POSTGRESQL_MONITOR) {
         resolved.add(new Resolved(spec.name(), null, spec.type()));
         continue;
       }
@@ -393,7 +397,11 @@ public class ResourceProvisioning {
 
     List<Resolved> accepted = declared.stream().filter(which).toList();
     boolean needsPostgres =
-        accepted.stream().anyMatch(r -> r.type() == ResourceSpec.Type.POSTGRESQL);
+        accepted.stream()
+            .anyMatch(
+                r ->
+                    r.type() == ResourceSpec.Type.POSTGRESQL
+                        || r.type() == ResourceSpec.Type.POSTGRESQL_MONITOR);
     String admin = needsPostgres ? requireAdminPassword() : null;
 
     // Where the deployer sits, read at most once per provisioning and only when a public claim
@@ -414,6 +422,9 @@ public class ResourceProvisioning {
                     resource,
                     deployer,
                     alongsideTransfer);
+            case POSTGRESQL_MONITOR ->
+                ensureMonitor(
+                    applicationName, environmentName, ruleServer, admin, resource, deployer);
             case IDP_CLIENT -> ensureIdpClient(applicationName, environmentName, resource);
           });
     }
@@ -498,6 +509,16 @@ public class ResourceProvisioning {
                 idpUrl(applicationName, environmentName, platformDomain),
                 row.clientId,
                 row.password));
+      } else if (MONITOR_RESOURCE_TYPE.equals(row.resourceType) && row.roleName != null) {
+        bindings.add(
+            DeploymentDriver.ResourceBinding.postgres(
+                row.resourceName,
+                jdbcUrl(
+                    DatabaseServer.parse(row.server),
+                    environmentName,
+                    MonitorSql.MAINTENANCE_DATABASE),
+                row.roleName,
+                row.password));
       } else if (RESOURCE_TYPE.equals(row.resourceType) && row.databaseName != null) {
         // The claim's own server (qits-2175): the address a container is handed is where its data
         // IS, which after a move is not where it was provisioned first.
@@ -560,6 +581,7 @@ public class ResourceProvisioning {
                   // outcome to refuse is the old one: an empty database under the new name and the
                   // data orphaned under the old.
                   refuseUnmovedClaim(applicationName, environmentName, renamedFrom, name, database);
+                  refuseMonitorRoleClash(applicationName, database);
                   // Where this claim is provisioned: where it IS, or where the rule puts a new one.
                   DatabaseServer target =
                       resources
@@ -682,6 +704,136 @@ public class ResourceProvisioning {
    *       machinery, and it stays the one path rather than a second, per-placement one.
    * </ul>
    */
+  /**
+   * Refuse a database whose name is another application's monitor role (qits-4268). The owner role
+   * has the database's name, so provisioning would take over that role and rotate its password.
+   */
+  private void refuseMonitorRoleClash(String applicationName, String database) {
+    for (PdResource claim : resources.listByRole(database)) {
+      if (MONITOR_RESOURCE_TYPE.equals(claim.resourceType)
+          && !claim.applicationName.equals(applicationName)) {
+        throw new ResourceException(
+            "the database `"
+                + database
+                + "` has the name of the monitor role of "
+                + claim.applicationName
+                + ", so name a different database in `resources:`");
+      }
+    }
+  }
+
+  /**
+   * Converge a monitor role (qits-4268): {@code postgresql-monitor:<name>}. The role is {@code
+   * qits_<application>_monitor}; it holds {@code pg_monitor}, may connect to every database on its
+   * server and owns none. The credential is stored and recovered exactly as an owner role's is: the
+   * stored password recreates a role a reset volume lost, and a role nothing recorded is rotated.
+   *
+   * <p>The binding is the generic triple, with the URL on the maintenance database {@code postgres}.
+   */
+  private DeploymentDriver.ResourceBinding ensureMonitor(
+      String applicationName,
+      String environmentName,
+      DatabaseServer ruleServer,
+      String admin,
+      Resolved resource,
+      java.util.function.Supplier<Optional<DeploymentDriver.Exposure>> deployer) {
+    String name = PdIdentifiers.requireResourceName(resource.name());
+    String role = MonitorSql.roleFor(applicationName);
+
+    Claim claimed =
+        QuarkusTransaction.requiringNew()
+            .call(
+                () -> {
+                  for (PdResource claim : resources.listByRole(role)) {
+                    if (!claim.applicationName.equals(applicationName)) {
+                      throw new ResourceException(
+                          "the role `"
+                              + role
+                              + "` is already provisioned for "
+                              + claim.applicationName
+                              + ", so "
+                              + applicationName
+                              + " cannot have it as its monitor role");
+                    }
+                  }
+                  List<PdResource> databases = resources.listByDatabase(role);
+                  if (!databases.isEmpty()) {
+                    throw new ResourceException(
+                        "the monitor role `"
+                            + role
+                            + "` has the name of the database of "
+                            + databases.get(0).applicationName
+                            + ", whose owner role it is");
+                  }
+                  Optional<PdResource> existing =
+                      resources.findOne(applicationName, environmentName, name);
+                  if (existing.isPresent()
+                      && !MONITOR_RESOURCE_TYPE.equals(existing.get().resourceType)) {
+                    throw new ResourceException(
+                        "the resource `"
+                            + name
+                            + "` of "
+                            + applicationName
+                            + " is already a `"
+                            + existing.get().resourceType
+                            + "` resource, so name the monitor role differently in `resources:`");
+                  }
+                  return existing
+                      .map(row -> new Claim(row.password, DatabaseServer.parse(row.server)))
+                      .orElse(new Claim(null, ruleServer));
+                });
+    DatabaseServer server = claimed.server();
+    String host = server.host(environmentName);
+
+    ResourceProvisioner.Result result =
+        seamFor(server, deployer)
+            .ensure(
+                ResourceProvisioner.Request.monitor(
+                    host,
+                    POSTGRES_PORT,
+                    adminUsername,
+                    admin,
+                    role,
+                    claimed.password(),
+                    freshPassword()));
+    if (!result.ok()) {
+      throw new ResourceException(
+          "could not provision the monitor role `" + role + "` on " + host + ": " + result.detail());
+    }
+
+    String inEffect = result.passwordInEffect();
+    QuarkusTransaction.requiringNew()
+        .run(
+            () -> {
+              Optional<PdResource> existing =
+                  resources.findOne(applicationName, environmentName, name);
+              PdResource row = existing.orElseGet(PdResource::new);
+              if (existing.isEmpty()) {
+                row.id = Ids.newId().toString();
+                row.applicationName = applicationName;
+                row.environmentName = environmentName;
+                row.resourceName = name;
+                row.createdAt = Instant.now();
+                row.server = server.wire();
+              }
+              row.resourceType = MONITOR_RESOURCE_TYPE;
+              row.databaseName = null;
+              row.roleName = role;
+              row.clientId = null;
+              row.password = inEffect;
+              row.lastProvisionedAt = Instant.now();
+              if (existing.isEmpty()) {
+                resources.persist(row);
+              }
+            });
+
+    LOG.infof(
+        "Resource %s of %s (%s) is the monitor role %s on %s",
+        name, applicationName, environmentName, role, host);
+    return DeploymentDriver.ResourceBinding.postgres(
+        name, jdbcUrl(server, environmentName, MonitorSql.MAINTENANCE_DATABASE), role, inEffect);
+  }
+
   private ResourceProvisioner seamFor(
       DatabaseServer server, java.util.function.Supplier<Optional<DeploymentDriver.Exposure>> deployer) {
     if (server == DatabaseServer.PUBLIC

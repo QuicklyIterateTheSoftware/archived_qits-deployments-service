@@ -123,10 +123,43 @@ final class DatabaseScripts {
             + "REVOKE ALL ON DATABASE "
             + db
             + " FROM public;\n"
-            + "\\endif";
+            + "\\endif\n"
+            + MonitorSql.grantConnectSql(db)
+            + ";";
     return "set -eu\n"
         + psqlStep(ADMIN_DATABASE, sql, null)
         + psqlStep(db, toastUsageSql(role), null);
+  }
+
+  /**
+   * The monitor role's provisioning (qits-4268), as one psql session in the maintenance database.
+   * The role is created or rotated as in {@link #provision}, then made a member of {@code
+   * pg_monitor}. The sweep lets {@code pg_monitor} connect to every database, and {@code
+   * pg_stat_statements} is created. See {@link MonitorSql}.
+   */
+  static String monitor(String role, boolean rotate) {
+    String r = id(role);
+    String sql =
+        "\\getenv role_password "
+            + ROLE_PASSWORD
+            + "\n"
+            + "SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '"
+            + r
+            + "') AS role_existed \\gset\n"
+            + "\\if :role_existed\n"
+            + (rotate ? "ALTER ROLE " + r + " WITH LOGIN PASSWORD :'role_password';\n" : "")
+            + "\\else\n"
+            + "CREATE ROLE "
+            + r
+            + " LOGIN PASSWORD :'role_password';\n"
+            + "\\endif\n"
+            + MonitorSql.grantMonitorSql(r)
+            + ";\n"
+            + MonitorSql.CONNECT_SWEEP
+            + ";\n"
+            + MonitorSql.STATEMENTS_EXTENSION
+            + ";";
+    return "set -eu\n" + psqlStep(ADMIN_DATABASE, sql, null);
   }
 
   /**

@@ -267,6 +267,88 @@ public class PgResourceProvisionerTest {
     assertEquals("true", toastUsage(database, database));
   }
 
+  // --- qits-4268: the monitor role ------------------------------------------------------------
+
+  private ResourceProvisioner.Request monitorRequest(String role, String stored) {
+    return ResourceProvisioner.Request.monitor(
+        "localhost", EmbeddedPg.port(), EmbeddedPg.USER, EmbeddedPg.PASSWORD, role, stored, FRESH);
+  }
+
+  private static String canConnect(String role, String database) throws Exception {
+    return single(
+        "select has_database_privilege('" + role + "', '" + database + "', 'connect')::text");
+  }
+
+  @Test
+  public void aMonitorRoleHoldsPgMonitorAndConnectsToEveryDatabaseItOwnsNone() throws Exception {
+    String before = name();
+    provisioner.ensure(request(before, null));
+    // A database made before the grant to pg_monitor existed: the sweep has to reach it.
+    execute("revoke connect on database " + before + " from pg_monitor");
+    assertEquals("false", canConnect("pg_monitor", before));
+    String role = name();
+
+    ResourceProvisioner.Result result = provisioner.ensure(monitorRequest(role, null));
+
+    assertTrue(result.ok(), String.valueOf(result.detail()));
+    assertEquals(FRESH, result.passwordInEffect());
+    assertEquals("true", single("select pg_has_role('" + role + "', 'pg_monitor', 'member')::text"));
+    assertEquals("true", canConnect(role, before), "the sweep reached an older database");
+    assertEquals(
+        "false",
+        single("select has_database_privilege('" + role + "', '" + before + "', 'create')::text"),
+        "connect, and nothing more");
+    assertEquals(null, single("select 1 from pg_database where datdba = (select oid from pg_roles"
+        + " where rolname = '" + role + "')"), "it owns no database");
+    try (Connection monitor =
+        DriverManager.getConnection(
+            "jdbc:postgresql://localhost:" + EmbeddedPg.port() + "/" + before, role, FRESH)) {
+      assertFalse(monitor.isClosed(), "the monitor logs in to a database it does not own");
+    }
+
+    // A database provisioned later is open to it with no second monitor step.
+    String after = name();
+    provisioner.ensure(request(after, null));
+    assertEquals("true", canConnect(role, after));
+  }
+
+  @Test
+  public void aMonitorRoleCreatesPgStatStatementsInThePostgresDatabase() throws Exception {
+    ResourceProvisioner.Result result = provisioner.ensure(monitorRequest(name(), null));
+
+    assertTrue(result.ok(), String.valueOf(result.detail()));
+    assertEquals(
+        "pg_stat_statements",
+        single("select extname from pg_extension where extname = 'pg_stat_statements'"));
+  }
+
+  @Test
+  public void aMonitorRoleIsIdempotentAndComesBackWithItsRecordedPassword() throws Exception {
+    String role = name();
+    assertTrue(provisioner.ensure(monitorRequest(role, STORED)).ok());
+
+    ResourceProvisioner.Result again = provisioner.ensure(monitorRequest(role, STORED));
+    assertTrue(again.ok(), String.valueOf(again.detail()));
+    assertEquals(STORED, again.passwordInEffect());
+
+    execute("drop role " + role);
+    ResourceProvisioner.Result healed = provisioner.ensure(monitorRequest(role, STORED));
+    assertTrue(healed.ok(), String.valueOf(healed.detail()));
+    assertEquals(STORED, healed.passwordInEffect(), "a reset volume gets the recorded password");
+    assertEquals("true", single("select pg_has_role('" + role + "', 'pg_monitor', 'member')::text"));
+
+    ResourceProvisioner.Result rotated = provisioner.ensure(monitorRequest(role, null));
+    assertEquals(FRESH, rotated.passwordInEffect(), "nothing recorded it, so it is rotated");
+  }
+
+  @Test
+  public void aMonitorRoleOutsideTheAllowlistNeverReachesTheServer() {
+    ResourceProvisioner.Result refused =
+        provisioner.ensure(monitorRequest("postgres; drop role x", null));
+    assertFalse(refused.ok());
+    assertTrue(refused.detail().contains("refused an identifier"), refused.detail());
+  }
+
   @Test
   public void aDuplicateIsTheOutcomeThatWasAskedForAndNotAFailure() {
     // Both convergence steps check then create, and the window between the two is real: the deploy

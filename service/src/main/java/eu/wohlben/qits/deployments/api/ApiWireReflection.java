@@ -11,6 +11,7 @@ import eu.wohlben.qits.deployments.deployments.dto.PdDatabaseMoveDto;
 import eu.wohlben.qits.deployments.deployments.dto.PdDecommissionDto;
 import eu.wohlben.qits.deployments.deployments.dto.PdDeploymentDto;
 import eu.wohlben.qits.deployments.deployments.dto.PdDeploymentRequestDto;
+import eu.wohlben.qits.deployments.deployments.dto.PdDatabaseClaimDto;
 import eu.wohlben.qits.deployments.deployments.dto.PdIdpClientClaimDto;
 import eu.wohlben.qits.deployments.deployments.dto.PdPinDto;
 import eu.wohlben.qits.deployments.deployments.dto.PdSettingDto;
@@ -70,6 +71,8 @@ import io.quarkus.runtime.annotations.RegisterForReflection;
       PdSettingController.ListSettingsResponse.class,
       PdIdpClientClaimController.ListIdpClientClaimsResponse.class,
       PdIdpClientClaimDto.class,
+      PdDatabaseClaimController.ListDatabaseClaimsResponse.class,
+      PdDatabaseClaimDto.class,
       PdEventController.SoftwareReleasedEvent.class,
       PdEnvironmentDto.class,
       PdApplicationDto.class,

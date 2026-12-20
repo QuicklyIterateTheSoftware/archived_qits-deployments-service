@@ -85,6 +85,11 @@ class AgentReadAccessTest {
   }
 
   @Test
+  void anAgentReadsTheDatabaseClaims() {
+    asAgent().when().get(BASE + "/claims/databases").then().statusCode(200);
+  }
+
+  @Test
   void anAgentAndTheDeskReadTheResolverDrift() {
     asAgent().when().get(BASE + "/resolver-drift").then().statusCode(200);
     asDesk().when().get(BASE + "/resolver-drift").then().statusCode(200);

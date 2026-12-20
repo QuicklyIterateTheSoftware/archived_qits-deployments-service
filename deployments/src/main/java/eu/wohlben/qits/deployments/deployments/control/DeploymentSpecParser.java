@@ -658,6 +658,13 @@ public final class DeploymentSpecParser {
   /** The one word {@code idp:} may be followed by. */
   private static final String IDP_CLIENT = "client";
 
+  /**
+   * The third resource type (qits-4268): {@code postgresql-monitor:<name>}, a login role that holds
+   * {@code pg_monitor} and may connect to every database. It owns no database, so it takes no third
+   * part.
+   */
+  private static final String POSTGRESQL_MONITOR = "postgresql-monitor";
+
   /** The first volume scope: a volume of this application's own, whose name is DERIVED. */
   private static final String PRIVATE = "private";
 
@@ -2177,7 +2184,8 @@ public final class DeploymentSpecParser {
 
   /**
    * The resources a repository asks to have provisioned before its container starts:
-   * {@code postgresql:<name>[:<database>]} or {@code idp:client}, comma-separated. One line,
+   * {@code postgresql:<name>[:<database>]}, {@code postgresql-monitor:<name>} or {@code
+   * idp:client}, comma-separated. One line,
    * because this file has no YAML sequences — and neither a type, a name nor a database may
    * contain a comma or a colon, which is what makes both separators safe.
    *
@@ -2217,7 +2225,9 @@ public final class DeploymentSpecParser {
                 + RESOURCES
                 + "` entries are `"
                 + POSTGRESQL
-                + ":<name>[:<database>]` or `"
+                + ":<name>[:<database>]`, `"
+                + POSTGRESQL_MONITOR
+                + ":<name>` or `"
                 + IDP
                 + ":"
                 + IDP_CLIENT
@@ -2239,7 +2249,8 @@ public final class DeploymentSpecParser {
             new DeploymentSpec.ResourceSpec(IDP, null, DeploymentSpec.ResourceSpec.Type.IDP_CLIENT));
         continue;
       }
-      if (!POSTGRESQL.equals(parts[0])) {
+      boolean monitor = POSTGRESQL_MONITOR.equals(parts[0]);
+      if (!POSTGRESQL.equals(parts[0]) && !monitor) {
         throw error(
             source,
             line,
@@ -2247,10 +2258,25 @@ public final class DeploymentSpecParser {
                 + RESOURCES
                 + "` knows the types `"
                 + POSTGRESQL
+                + "`, `"
+                + POSTGRESQL_MONITOR
                 + "` and `"
                 + IDP
                 + "` and no others, got: "
                 + parts[0]);
+      }
+      if (monitor && parts.length != 2) {
+        throw error(
+            source,
+            line,
+            "`"
+                + RESOURCES
+                + "` entries of the type `"
+                + POSTGRESQL_MONITOR
+                + "` are `"
+                + POSTGRESQL_MONITOR
+                + ":<name>`: the role owns no database, got: "
+                + entry);
       }
       String name;
       try {
@@ -2291,7 +2317,11 @@ public final class DeploymentSpecParser {
       if (database != null && !databases.add(database)) {
         throw error(source, line, "`" + RESOURCES + "` names the database `" + database + "` twice");
       }
-      declared.add(new DeploymentSpec.ResourceSpec(name, database));
+      declared.add(
+          monitor
+              ? new DeploymentSpec.ResourceSpec(
+                  name, null, DeploymentSpec.ResourceSpec.Type.POSTGRESQL_MONITOR)
+              : new DeploymentSpec.ResourceSpec(name, database));
     }
     return List.copyOf(declared);
   }

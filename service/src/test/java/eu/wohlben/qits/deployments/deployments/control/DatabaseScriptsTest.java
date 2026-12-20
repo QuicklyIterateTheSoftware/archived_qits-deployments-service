@@ -85,6 +85,26 @@ class DatabaseScriptsTest {
   }
 
   @Test
+  void provisionLetsPgMonitorConnectAndTheMonitorScriptGrantsSweepsAndCreatesTheExtension() {
+    // qits-4268.
+    assertTrue(
+        DatabaseScripts.provision("qits_x", "qits_x", false)
+            .contains("GRANT CONNECT ON DATABASE qits_x TO pg_monitor;"));
+
+    String monitor = DatabaseScripts.monitor("qits_x_monitor", true);
+    assertTrue(monitor.contains("-d postgres <<'QITS_SQL'"), monitor);
+    assertTrue(monitor.contains("\\getenv role_password QITS_ROLE_PASSWORD"), monitor);
+    assertTrue(monitor.contains("CREATE ROLE qits_x_monitor LOGIN PASSWORD :'role_password';"));
+    assertTrue(monitor.contains("ALTER ROLE qits_x_monitor WITH LOGIN PASSWORD :'role_password';"));
+    assertFalse(DatabaseScripts.monitor("qits_x_monitor", false).contains("ALTER ROLE"));
+    assertTrue(monitor.contains("GRANT pg_monitor TO qits_x_monitor;"), monitor);
+    assertTrue(monitor.contains(MonitorSql.CONNECT_SWEEP + ";"), monitor);
+    assertTrue(monitor.contains("CREATE EXTENSION IF NOT EXISTS pg_stat_statements;"), monitor);
+    assertFalse(monitor.contains("CREATE DATABASE"));
+    assertThrows(RuntimeException.class, () -> DatabaseScripts.monitor("postgres", false));
+  }
+
+  @Test
   void identifiersAreRevalidatedAndNoScriptCarriesAPasswordOrAShellExpansion() {
     assertThrows(RuntimeException.class, () -> DatabaseScripts.provision("postgres", "postgres", false));
     assertThrows(RuntimeException.class, () -> DatabaseScripts.extract("qits_x; drop database y"));

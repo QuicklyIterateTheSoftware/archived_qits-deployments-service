@@ -46,7 +46,66 @@ public interface ResourceProvisioner {
       String databaseName,
       String roleName,
       String storedPassword,
-      String freshPassword) {}
+      String freshPassword,
+      Kind kind) {
+
+    /** An owner request: a role and the database it owns. */
+    public Request(
+        String host,
+        int port,
+        String adminUsername,
+        String adminPassword,
+        String databaseName,
+        String roleName,
+        String storedPassword,
+        String freshPassword) {
+      this(
+          host,
+          port,
+          adminUsername,
+          adminPassword,
+          databaseName,
+          roleName,
+          storedPassword,
+          freshPassword,
+          Kind.OWNER);
+    }
+
+    /**
+     * A monitor request (qits-4268): a login role with {@code pg_monitor} that may connect to every
+     * database on the server. It owns no database, so {@code databaseName} is null.
+     */
+    public static Request monitor(
+        String host,
+        int port,
+        String adminUsername,
+        String adminPassword,
+        String roleName,
+        String storedPassword,
+        String freshPassword) {
+      return new Request(
+          host,
+          port,
+          adminUsername,
+          adminPassword,
+          null,
+          roleName,
+          storedPassword,
+          freshPassword,
+          Kind.MONITOR);
+    }
+  }
+
+  /** What a request makes. */
+  enum Kind {
+    /** A login role and a database it owns: {@code postgresql:<name>}. */
+    OWNER,
+    /**
+     * A login role with {@code pg_monitor} and CONNECT on every database, owning none: {@code
+     * postgresql-monitor:<name>} (qits-4268).
+     */
+    MONITOR
+  }
 
   /**
    * What the server ended up with. {@code passwordInEffect} is what the caller records and injects;

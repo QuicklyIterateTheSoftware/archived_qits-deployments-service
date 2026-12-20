@@ -811,7 +811,13 @@ public interface SpecSource {
       /** The resource types this component knows how to provision. */
       public enum Type {
         POSTGRESQL,
-        IDP_CLIENT
+        IDP_CLIENT,
+        /**
+         * {@code postgresql-monitor:<name>} (qits-4268): a login role with {@code pg_monitor} that
+         * may connect to every database on its server. It owns no database, so {@code database} is
+         * always null.
+         */
+        POSTGRESQL_MONITOR
       }
     }
 

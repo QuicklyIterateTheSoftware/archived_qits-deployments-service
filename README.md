@@ -410,8 +410,9 @@ container — only a length cap and one line.
 
 `resources:` is what a repository asks to have **provisioned before its container starts**. The
 grammar is flat, because this file has no YAML sequences: `postgresql:<name>[:<database>]` for a
-role and database of the repository's own, or the reserved `idp:client` for a qits-idp service
-client — comma-separated, one or more of either. Omit a postgres database and it defaults to
+role and database of the repository's own, `postgresql-monitor:<name>` for a read-only statistics
+role (below), or the reserved `idp:client` for a qits-idp service client — comma-separated, one or
+more of any. Omit a postgres database and it defaults to
 `qits_` plus the application name without its `qits-` prefix. Before the cutover, this component
 idempotently creates the login role and the database on its tier's postgres and then starts the
 container with
@@ -432,6 +433,28 @@ QITS_RESOURCE_IDP_URL            http://<env>-qits-idp:8080/idp             # de
 QITS_RESOURCE_IDP_CLIENT_ID      this deployment's own wire alias (PdNetworks.alias)
 QITS_RESOURCE_IDP_CLIENT_SECRET  issued by qits-idp, stored in pd_resource, never in a file
 ```
+
+`postgresql-monitor:<name>` (qits-4268) asks for a **monitor role**: a login role that holds the
+predefined role `pg_monitor` and may connect to every database on its server, but owns none and can
+write none. It is for a service that reads Postgres's statistics for the whole server, such as
+qits-database-service. The role is `qits_<application without qits->_monitor` (dashes become
+underscores), and the same generic triple is injected, pointing at the `postgres` maintenance
+database:
+
+```
+QITS_RESOURCE_<NAME>_URL       jdbc:postgresql://<tier>-qits-oci-postgresql:5432/postgres
+QITS_RESOURCE_<NAME>_USERNAME  qits_<application>_monitor
+QITS_RESOURCE_<NAME>_PASSWORD  generated here, stored in pd_resource, never in a file
+```
+
+On each deployment it runs, as the superuser: the role's `CREATE ROLE … LOGIN PASSWORD` (or the
+same recovery arms as an owner role), `GRANT pg_monitor TO <role>`, a sweep that grants `CONNECT`
+on every database that takes connections to `pg_monitor`, and `CREATE EXTENSION IF NOT EXISTS
+pg_stat_statements` in `postgres`. The extension is not trusted, so only the superuser may create
+it, and provisioning is the one place that holds that credential. CONNECT goes to `pg_monitor`
+rather than to each monitor role: every `postgresql:` database also grants `CONNECT` to
+`pg_monitor` each time it is provisioned (PUBLIC lost CONNECT there), so a database created later
+is open to every monitor role with no second step. CONNECT gives no right on any table.
 
 The contract is **generic on purpose**: an application maps those variables in its own shipped
 config defaults, so this component names no framework and no datasource key for either resource

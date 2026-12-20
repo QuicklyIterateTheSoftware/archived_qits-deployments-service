@@ -997,6 +997,12 @@
       "knownGap" : null,
       "dtos" : [
         {
+          "type" : "eu.wohlben.qits.deployments.api.PdDatabaseClaimController$ListDatabaseClaimsResponse",
+          "kind" : "assembler",
+          "via" : null,
+          "site" : "PdDatabaseClaimController.list()"
+        },
+        {
           "type" : "eu.wohlben.qits.deployments.api.PdDatabaseMoveController$MoveResponse",
           "kind" : "via",
           "via" : "eu.wohlben.qits.deployments.deployments.control.DatabaseMoves$Accepted",
@@ -1013,6 +1019,12 @@
           "kind" : "assembler",
           "via" : null,
           "site" : "DatabaseMoves.request(String, String, String, String, String)"
+        },
+        {
+          "type" : "eu.wohlben.qits.deployments.deployments.dto.PdDatabaseClaimDto",
+          "kind" : "assembler",
+          "via" : null,
+          "site" : "PdDatabaseClaimController.list()"
         },
         {
           "type" : "eu.wohlben.qits.deployments.deployments.dto.PdIdpClientClaimDto",
@@ -1037,6 +1049,14 @@
           "dto" : "eu.wohlben.qits.deployments.api.PdDatabaseMoveController$MoveResponse",
           "kind" : "returns",
           "cardinality" : "single"
+        },
+        {
+          "operationId" : "listDatabaseClaims",
+          "method" : "GET",
+          "path" : "/claims/databases",
+          "dto" : "eu.wohlben.qits.deployments.api.PdDatabaseClaimController$ListDatabaseClaimsResponse",
+          "kind" : "returns",
+          "cardinality" : "collection"
         },
         {
           "operationId" : "listIdpClientClaims",

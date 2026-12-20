@@ -1,5 +1,6 @@
 package eu.wohlben.qits.deployments.pghost;
 
+import eu.wohlben.qits.deployments.deployments.control.MonitorSql;
 import eu.wohlben.qits.deployments.deployments.control.ResourceProvisioner;
 import eu.wohlben.qits.deployments.environments.control.PdIdentifiers;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -51,6 +52,9 @@ public class PgResourceProvisioner implements ResourceProvisioner {
 
   @Override
   public Result ensure(Request request) {
+    if (request.kind() == Kind.MONITOR) {
+      return ensureMonitor(request);
+    }
     String database;
     String role;
     try {
@@ -77,6 +81,36 @@ public class PgResourceProvisioner implements ResourceProvisioner {
     } catch (SQLException e) {
       // The message is postgres', and postgres does not put passwords in its errors — but the
       // statement text would, so nothing here echoes one.
+      return new Result(false, null, "postgres refused: " + e.getMessage());
+    } catch (RuntimeException e) {
+      return new Result(false, null, "could not provision: " + e.getMessage());
+    }
+  }
+
+  /**
+   * Converge a monitor role (qits-4268): the login role as {@link #ensureRole} does it, then its
+   * membership in {@code pg_monitor}, CONNECT for {@code pg_monitor} on every database, and {@code
+   * pg_stat_statements} in the maintenance database. Every statement is idempotent, and all run on
+   * every deployment. See {@link MonitorSql}.
+   */
+  private Result ensureMonitor(Request request) {
+    String role;
+    try {
+      role = PdIdentifiers.requireDatabaseName(request.roleName());
+    } catch (RuntimeException e) {
+      return new Result(false, null, "refused an identifier: " + e.getMessage());
+    }
+    String url = "jdbc:postgresql://" + request.host() + ":" + request.port() + "/" + ADMIN_DATABASE;
+    try (Connection admin =
+        DriverManager.getConnection(url, request.adminUsername(), request.adminPassword())) {
+      admin.setAutoCommit(true);
+      String passwordInEffect = ensureRole(admin, role, request);
+      execute(admin, MonitorSql.grantMonitorSql(role));
+      execute(admin, MonitorSql.CONNECT_SWEEP);
+      execute(admin, MonitorSql.STATEMENTS_EXTENSION);
+      LOG.infof("Ensured monitor role %s with pg_monitor and CONNECT on every database", role);
+      return new Result(true, passwordInEffect, null);
+    } catch (SQLException e) {
       return new Result(false, null, "postgres refused: " + e.getMessage());
     } catch (RuntimeException e) {
       return new Result(false, null, "could not provision: " + e.getMessage());
@@ -128,6 +162,7 @@ public class PgResourceProvisioner implements ResourceProvisioner {
       try {
         execute(admin, "create database " + database + " owner " + role);
         execute(admin, "revoke all on database " + database + " from public");
+        grantMonitorConnect(admin, database);
         LOG.infof("Created database %s owned by %s", database, role);
         return;
       } catch (SQLException e) {
@@ -139,6 +174,16 @@ public class PgResourceProvisioner implements ResourceProvisioner {
       }
     }
     execute(admin, "alter database " + database + " owner to " + role);
+    grantMonitorConnect(admin, database);
+  }
+
+  /**
+   * Let every {@code pg_monitor} member connect (qits-4268). PUBLIC lost CONNECT above, so a monitor
+   * role could not open a session here without this. Run on every deployment, so a database made
+   * before this rule gets the grant on its next one.
+   */
+  private static void grantMonitorConnect(Connection admin, String database) throws SQLException {
+    execute(admin, MonitorSql.grantConnectSql(database));
   }
 
   /**
