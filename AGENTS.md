@@ -1825,7 +1825,7 @@ owner's ruling of 2026-11-13): `ContainerSpec` built, `DockerArgv.run` rendered 
 and `DockerArgv.rm`; the drain check's task listing is `SwarmArgv.servicePs`. The library renders env as `-e
 K=V`, so `withheld` rewrites the SECRET keys to `-e K` and hands the values to the CLI's own
 environment; it has no stdin, so the script is `sh -c`'s argument and carries no secret. Labels are
-`qits.platform.deployments.dbmove.*`, never qits-containers' namespace (its volume sweep).
+`qits.platform.deployments.dbmove.*`, never the `qits.containers.` namespace (the retired qits-containers-service's volume sweep).
 
 **The operator's door is a redeploy** — `POST /deployments/api/database-moves` `{application,
 resource?, server?, database?}` → 202. Decided on the request thread (the live version's spec read
@@ -1872,7 +1872,7 @@ whose only identity was the index. Four things decide how it behaves:
   literal private volume name**: the derivation is what makes it impossible to mount a sibling's
   storage. `shared:` is the opposite case and names its volume in full out of a **closed**
   vocabulary (`qits_shared_dot_claude`, `qits_shared_m2`, `qits_shared_pnpm` —
-  `qits.containers.shared-volumes` in qits-containers), because a platform-owned volume is not this
+  `qits.containers.shared-volumes`, the retired qits-containers-service's key), because a platform-owned volume is not this
   application's to derive, and docker answers an unknown volume name by creating an empty one.
 - **A host bind is not a volume SCOPE — it is its own key, `binds:`** (below). A volume's name is
   derived or drawn from a closed list, so nothing written in `volumes:` can address storage that is
@@ -3176,7 +3176,7 @@ the key — an unconditional pin moved their next deploy onto the stale or empty
 `qits-platform-edge-letsencrypt` / `qits-speech-data`, and the swarm drift check would have
 recreated the service onto it. An application's own volume existing always wins, so those two stay
 put, and so does any rename whose own volume has since been created by hand. `shared:` was never an alternative: it
-draws from a closed vocabulary (qits-containers' `qits.containers.shared-volumes`) that has no slot
+draws from a closed vocabulary (the retired qits-containers-service's `qits.containers.shared-volumes`) that has no slot
 for an old name. Retirement does not delete the volume either way. The applications declaring
 `private:` volumes today, read off each repository's `origin/main` (`application -> volume(s)`):
 

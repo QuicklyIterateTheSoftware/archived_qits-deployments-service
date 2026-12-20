@@ -672,9 +672,10 @@ public final class DeploymentSpecParser {
   private static final String SHARED = "shared";
 
   /**
-   * Every shared volume the platform has — {@code qits.containers.shared-volumes} in qits-containers,
-   * spelled here because a repository naming one that does not exist would get a volume docker
-   * creates empty, which is the silent-loss failure this whole family exists to refuse.
+   * Every shared volume the platform has — {@code qits.containers.shared-volumes} in the retired
+   * qits-containers-service, spelled here because a repository naming one that does not exist
+   * would get a volume docker creates empty, which is the silent-loss failure this whole family
+   * exists to refuse.
    *
    * <p>Closed and quoted back at a typo, like {@link #SLOTS}. A fourth shared volume is a line here
    * and a line there, in the same commit.

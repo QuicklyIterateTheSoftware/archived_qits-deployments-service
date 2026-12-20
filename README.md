@@ -787,9 +787,9 @@ reason it gave nothing: `gets no private-edge resolver: …; resolver edges: [<e
   private service that is not a resolver, its live `--dns`, the list a deployment would hand it now,
   and the verdict for its next deployment: `match`, `rolling`, `recreate`, `none` (no `--dns` at
   all), `unreadable`, or `unknown` (no wanted list; `why` says why).
-- **The other two readers must agree.** qits-containers' `PrivateEdgeResolver` (workspace
-  containers) and the runner's `PrivateEdge` (CI leases) look up the same VIP the same way, and must
-  walk the same preference with the same skip-only-when-absent rule.
+- **The other reader must agree.** The runner's `PrivateEdge` (CI leases) looks up the same VIP the
+  same way, and must walk the same preference with the same skip-only-when-absent rule. (The retired
+  qits-containers-service had a third, `PrivateEdgeResolver`, for workspace containers.)
 
 ## Self-update takes an orchestrator
 

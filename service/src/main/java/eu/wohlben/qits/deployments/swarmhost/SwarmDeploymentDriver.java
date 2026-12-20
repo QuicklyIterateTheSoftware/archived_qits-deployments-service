@@ -642,10 +642,10 @@ public class SwarmDeploymentDriver implements DeploymentDriver {
    * {@code qits-dns} shipped (qits-3261). The first that has a swarm service labelled
    * {@link DeploymentDriver#APP_NAME_LABEL}{@code =<it>} with a VIP on {@link #privateNetwork} is the
    * private service's first resolver ({@link #resolverVip}); an application with no such service is
-   * skipped. qits-containers' {@code PrivateEdgeResolver} and the runner's {@code PrivateEdge} must
-   * look in the same order. Every one of them is a resolver: never handed resolvers, its VIP move
-   * re-applies the services behind it, its monitor is floored at its start period. Empty: no
-   * resolver, and no {@code --dns}.
+   * skipped. The runner's {@code PrivateEdge} (and the retired qits-containers-service's {@code
+   * PrivateEdgeResolver}) must look in the same order. Every one of them is a resolver: never
+   * handed resolvers, its VIP move re-applies the services behind it, its monitor is floored at its
+   * start period. Empty: no resolver, and no {@code --dns}.
    */
   @ConfigProperty(name = "qits.deployments.swarm.private-edge.resolver-applications")
   Optional<List<String>> resolverApplications;
