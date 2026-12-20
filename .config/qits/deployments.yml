@@ -29,6 +29,11 @@
 # catalog row, the wire alias and the qits_deployments database were qits-deployments.
 application: qits-deployments
 
+# Coexistence host handover (epic qits-4273, feature qits-4276): hand `host: deployments` to
+# qits-deployments-goservice (which already carries `takes_host_from: qits-deployments` and
+# reverse-proxies to http://dev-qits-deployments:8080 whenever `deployments-go-active` is false).
+host: deployments-legacy
+
 # THE MEMORY CEILING (qits-2986). The swarm service's --limit-memory; the native image sizes
 # its maximum heap at 80% of it, so it bounds heap and RSS together. Sized from the old
 # generation the service held on 2026-12-02; raise it if the service restarts on OOM.
@@ -118,7 +123,7 @@ routes: /deployments
 # fails a deployment, so this key could only land after the deployer that reads it was released — and
 # a navigation row that leads to a route the embedded client does not have is a 404 in the menu,
 # which is why this line moved in the same commit as the (since removed) webui gitlink.
-navigation-entries: platform.Deployments:4, project.detail.Deployment Requests:5=deployment-requests
+# navigation-entries moved to qits-deployments-goservice during coexistence (qits-4276).
 
 # Resources this component declares; qits-deployments provisions them before the container starts
 # and injects QITS_RESOURCE_DB_* / QITS_RESOURCE_EVENTSTREAM_* for the two jars that read them.
@@ -181,7 +186,7 @@ update_order: stop-first
 # Where the browsable API document lives: swagger-ui under this service's non-application
 # root, which sits under the primary route above. The shell's Api Docs viewer reads it off
 # /main-navigation and frames it for this repository.
-api-docs: /deployments/q/swagger-ui
+# api-docs moved to qits-deployments-goservice during coexistence (qits-4276).
 
 # The docker socket (qits-765): the deployer adds the socket's group, read from the socket itself.
 binds: /var/run/docker.sock:/var/run/docker.sock
