@@ -70,6 +70,10 @@ public class HoldIssues {
 
   @Inject HoldIssueDesk desk;
 
+  @Inject DeploymentsGoToggle goToggle;
+
+  @Inject DeployExecutionLock executionLock;
+
   @ConfigProperty(name = "qits.deployments.hold-issue-sweep-seconds")
   long sweepIntervalSeconds;
 
@@ -131,6 +135,27 @@ public class HoldIssues {
    * qits-projects refuses leaves the others to go ahead. Public so the suite drives it.
    */
   public synchronized Pass sweep() {
+    if (goToggle != null && goToggle.goActive()) {
+      LOG.debugf("Skipping hold-issue sweep because %s is active", DeploymentsGoToggle.SLUG);
+      return new Pass(0, 0);
+    }
+    Pass[] result = new Pass[] {new Pass(0, 0)};
+    Runnable work =
+        () -> {
+          if (goToggle != null && goToggle.goActive()) {
+            return;
+          }
+          result[0] = doSweep();
+        };
+    if (executionLock == null) {
+      work.run();
+    } else {
+      executionLock.runLocked(work);
+    }
+    return result[0];
+  }
+
+  private Pass doSweep() {
     Map<String, String> tiers = new HashMap<>();
     for (PdEnvironment environment : environments.list()) {
       tiers.put(environment.id, environment.name);

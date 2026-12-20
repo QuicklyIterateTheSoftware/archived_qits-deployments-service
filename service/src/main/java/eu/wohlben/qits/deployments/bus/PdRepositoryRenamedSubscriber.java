@@ -3,6 +3,7 @@ package eu.wohlben.qits.deployments.bus;
 import eu.wohlben.qits.eventstream.QitsDurableEventListener;
 import eu.wohlben.qits.eventstream.control.CanonicalJson;
 import eu.wohlben.qits.eventstream.control.EventFrame;
+import eu.wohlben.qits.deployments.deployments.control.DeploymentsGoToggle;
 import eu.wohlben.qits.deployments.deployments.control.ReleaseAcceptance;
 import eu.wohlben.qits.deployments.deployments.control.RepositoryRef;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -138,6 +139,8 @@ public class PdRepositoryRenamedSubscriber implements QitsDurableEventListener {
 
   @Inject ReleaseAcceptance acceptance;
 
+  @Inject DeploymentsGoToggle goToggle;
+
   @Override
   public String consumerId() {
     return CONSUMER_ID;
@@ -194,6 +197,12 @@ public class PdRepositoryRenamedSubscriber implements QitsDurableEventListener {
 
   @Override
   public void onFrame(EventFrame frame) {
+    if (goToggle != null && goToggle.goActive()) {
+      LOG.debugf(
+          "%s %s skipped by Java subscriber because %s is active",
+          frame.name(), frame.id(), DeploymentsGoToggle.SLUG);
+      return;
+    }
     RepositoryRenamedPayload rename = decode(frame);
     if (rename == null) {
       // Warned in decode. Returning settles the event: a payload that will not parse now will not

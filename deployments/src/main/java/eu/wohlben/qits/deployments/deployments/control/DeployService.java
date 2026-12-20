@@ -277,6 +277,12 @@ public class DeployService implements ReleaseAnnouncements {
   /** The OCI registry host images are pulled and pushed through — derived, never configured. */
   @Inject RegistryHost registryHost;
 
+  /** Cutover toggle gating Java execution beside qits-deployments-goservice (qits-4275). */
+  @Inject DeploymentsGoToggle goToggle;
+
+  /** Shared PostgreSQL advisory lock serializing Java and Go execution (qits-4275). */
+  @Inject DeployExecutionLock executionLock;
+
   @ConfigProperty(name = "qits.artifacts.image-repository")
   String imageRepository;
 
@@ -445,6 +451,35 @@ public class DeployService implements ReleaseAnnouncements {
    * OwedReleaseSweep} states one step further out: each of these reads a set of rows and settles
    * what a previous process left, so they run to completion before anything queues a fresh row.
    */
+  private boolean isGoActive() {
+    return goToggle != null && goToggle.goActive();
+  }
+
+  private void runLocked(Runnable action) {
+    if (executionLock == null) {
+      action.run();
+      return;
+    }
+    executionLock.runLocked(action);
+  }
+
+  private void runIfJavaActive(String description, Runnable action) {
+    if (isGoActive()) {
+      LOG.debugf("Skipping %s because %s is active", description, DeploymentsGoToggle.SLUG);
+      return;
+    }
+    runLocked(
+        () -> {
+          if (isGoActive()) {
+            LOG.debugf(
+                "Skipping %s because %s became active while waiting for execution lock",
+                description, DeploymentsGoToggle.SLUG);
+            return;
+          }
+          action.run();
+        });
+  }
+
   void onStart(@Observes StartupEvent event) {
     if (LaunchMode.current() == LaunchMode.TEST) {
       return;
@@ -463,30 +498,39 @@ public class DeployService implements ReleaseAnnouncements {
     // finished after it — on the worker, ahead of anything this process queues, because an abort
     // scales a stopped service back up and must not race a deployment of it.
     worker.submit(
-        () -> {
-          try {
-            databaseMoves.settleInterrupted(true);
-          } catch (RuntimeException e) {
-            LOG.warnf(e, "Could not settle the database moves a previous process left unfinished");
-          }
-        });
+        () ->
+            runIfJavaActive(
+                "interrupted database-move settlement",
+                () -> {
+                  try {
+                    databaseMoves.settleInterrupted(true);
+                  } catch (RuntimeException e) {
+                    LOG.warnf(
+                        e,
+                        "Could not settle the database moves a previous process left unfinished");
+                  }
+                }));
     // Placement by label (qits-2174): every service this component deployed gets its placement
     // and routing labels once, label-only; and the leftover qits-platform overlay goes once nothing
     // is on it. On the worker, so neither races a deployment.
     worker.submit(
-        () -> {
-          try {
-            backfillLabels();
-          } catch (RuntimeException e) {
-            LOG.warnf(e, "Could not label the services that carry no placement yet");
-          }
-          removeLeftoverPlatformNetwork();
-          // The seed stack's retired config volumes (qits-2266), once nothing uses them.
-          removeRetiredVolumes();
-          // The egress grant table (qits-2523): qits-egress cannot reach this private service,
-          // so it holds nothing until it is pushed one.
-          egressGrants.reconcile();
-        });
+        () ->
+            runIfJavaActive(
+                "startup label backfill and egress reconcile",
+                () -> {
+                  try {
+                    backfillLabels();
+                  } catch (RuntimeException e) {
+                    LOG.warnf(e, "Could not label the services that carry no placement yet");
+                  }
+                  removeLeftoverPlatformNetwork();
+                  // The seed stack's retired config volumes (qits-2266), once nothing uses them.
+                  removeRetiredVolumes();
+                  // The egress grant table (qits-2523): qits-egress cannot reach this private
+                  // service,
+                  // so it holds nothing until it is pushed one.
+                  egressGrants.reconcile();
+                }));
     startObserving();
   }
 
@@ -619,6 +663,11 @@ public class DeployService implements ReleaseAnnouncements {
           // Cleared as the pass BEGINS, not when it ends: a tick arriving during a long pass may
           // queue the next one, so the queue holds at most one pending pass plus the running one.
           observationPending.set(false);
+          runIfJavaActive("observation pass", this::runObservationPass);
+        });
+  }
+
+  private void runObservationPass() {
           // The held releases first, and the order is deliberate: a recovered spec read queues a
           // real deployment, and observing the rows AFTER it has run means the pass sees the world
           // this tick actually left behind rather than the one it found.
@@ -654,7 +703,6 @@ public class DeployService implements ReleaseAnnouncements {
           egressGrants.reconcile();
           // ...and the split check, on its own slower cadence (qits-2215).
           splitCheck.observe();
-        });
   }
 
   /**
@@ -894,7 +942,7 @@ public class DeployService implements ReleaseAnnouncements {
     worker.submit(
         () -> {
           try {
-            action.run();
+            runLocked(action);
           } catch (RuntimeException e) {
             LOG.warnf(e, "%s failed", description);
           }
@@ -986,6 +1034,10 @@ public class DeployService implements ReleaseAnnouncements {
    * true.
    */
   void sweepInFlight() {
+    runIfJavaActive("in-flight startup sweep", this::doSweepInFlight);
+  }
+
+  private void doSweepInFlight() {
     List<InFlight> rows = QuarkusTransaction.requiringNew().call(this::inFlight);
     int adopted = 0;
     int settled = 0;
@@ -1521,6 +1573,10 @@ public class DeployService implements ReleaseAnnouncements {
    * #sweepInFlight()} and {@link #retrySpecReads()} are driven.
    */
   void sweepHeldSpecReads() {
+    runIfJavaActive("held spec-read startup sweep", this::doSweepHeldSpecReads);
+  }
+
+  private void doSweepHeldSpecReads() {
     List<Settlement> settlements = QuarkusTransaction.requiringNew().call(this::heldSpecReads);
     for (Settlement settlement : settlements) {
       finishHeld(settlement.deploymentId(), settlement.status(), settlement.detail());
@@ -1812,10 +1868,15 @@ public class DeployService implements ReleaseAnnouncements {
     worker.submit(
         () -> {
           try {
-            deploy(runId, repo, released, version, packageName, priority, hold, causationId, door);
-            if (owedId != null && !isHeldOnSpec(released)) {
-              acceptance.settle(owedId, ReleaseAcceptance.Outcome.DISCHARGED, null);
-            }
+            runLocked(
+                () -> {
+                  deploy(
+                      runId, repo, released, version, packageName, priority, hold, causationId,
+                      door);
+                  if (owedId != null && !isHeldOnSpec(released)) {
+                    acceptance.settle(owedId, ReleaseAcceptance.Outcome.DISCHARGED, null);
+                  }
+                });
           } catch (RuntimeException e) {
             LOG.errorf(
                 e,
@@ -6709,7 +6770,11 @@ public class DeployService implements ReleaseAnnouncements {
         QuarkusTransaction.requiringNew()
             .call(() -> withDeployments(List.of(requests.findById(id))).get(0));
     worker.submit(
-        () -> executeQueued(row, approval.release().version(), approval.release().commitSha()));
+        () ->
+            runLocked(
+                () ->
+                    executeQueued(
+                        row, approval.release().version(), approval.release().commitSha())));
     holdIssues.nudge();
     return approved;
   }
@@ -7031,7 +7096,7 @@ public class DeployService implements ReleaseAnnouncements {
 
   /** Run {@code task} on the deploy worker, behind whatever is queued (qits-2209). */
   void enqueue(Runnable task) {
-    worker.submit(task);
+    worker.submit(() -> runLocked(task));
   }
 
   /**

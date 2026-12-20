@@ -122,6 +122,8 @@ public class DeploymentObserver {
 
   /** The announcement every recovered row owes — see {@link DeployService#announceRecovered}. */
   @Inject DeployService deployService;
+  @Inject DeploymentsGoToggle goToggle;
+  @Inject DeployExecutionLock executionLock;
 
   /** What one recovery bracket did: the rows it retired, and whether it flipped the row at all. */
   private record Recovery(List<String> retired, boolean flipped) {}
@@ -149,6 +151,25 @@ public class DeploymentObserver {
    * DeployService#sweepInFlight()} is driven without a real StartupEvent.
    */
   void observeOnce() {
+    if (goToggle != null && goToggle.goActive()) {
+      LOG.debugf("Skipping deployment observation pass because %s is active", DeploymentsGoToggle.SLUG);
+      return;
+    }
+    Runnable work =
+        () -> {
+          if (goToggle != null && goToggle.goActive()) {
+            return;
+          }
+          doObserveOnce();
+        };
+    if (executionLock == null) {
+      work.run();
+    } else {
+      executionLock.runLocked(work);
+    }
+  }
+
+  private void doObserveOnce() {
     List<Candidate> candidates =
         DbRetry.inNewTx(
             "The observation pass's candidate read", this::candidates, CUTOVER_BUDGET);

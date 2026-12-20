@@ -85,6 +85,10 @@ public class OwedReleaseSweep {
 
   @Inject PdDeploymentRequestRepository requests;
 
+  @Inject DeploymentsGoToggle goToggle;
+
+  @Inject DeployExecutionLock executionLock;
+
   /** How often owed work is looked for; {@code 0} switches the tick off and keeps the boot pass. */
   @ConfigProperty(name = "qits.deployments.owed-release-sweep-seconds")
   long sweepIntervalSeconds;
@@ -160,6 +164,30 @@ public class OwedReleaseSweep {
    * <p>Public so the suite drives it by hand, which is the only way it runs in test mode.
    */
   public int sweep() {
+    if (goToggle != null && goToggle.goActive()) {
+      LOG.debugf("Skipping owed-release sweep because %s is active", DeploymentsGoToggle.SLUG);
+      return 0;
+    }
+    int[] result = new int[1];
+    Runnable work =
+        () -> {
+          if (goToggle != null && goToggle.goActive()) {
+            LOG.debugf(
+                "Skipping owed-release sweep because %s became active while waiting for lock",
+                DeploymentsGoToggle.SLUG);
+            return;
+          }
+          result[0] = doSweep();
+        };
+    if (executionLock == null) {
+      work.run();
+    } else {
+      executionLock.runLocked(work);
+    }
+    return result[0];
+  }
+
+  private int doSweep() {
     List<ReleaseAcceptance.Owed> orphans = acceptance.orphaned();
     if (orphans.isEmpty()) {
       return 0;

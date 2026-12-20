@@ -7,7 +7,7 @@
     <parent>
         <groupId>eu.wohlben.qits</groupId>
         <artifactId>qits-platform-deployments</artifactId>
-        <version>2026.1220.161031</version>
+        <version>2026.1220.170258</version>
         <relativePath>../pom.xml</relativePath>
     </parent>
 
@@ -310,6 +310,12 @@
                  (qits-2803, from qits-release since qits-3841). -->
             <groupId>${project.groupId}</groupId>
             <artifactId>qits-release-golden-masters</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <!-- qits-toggles' golden masters, for the deployments-go-active cutover toggle (qits-4275). -->
+            <groupId>${project.groupId}</groupId>
+            <artifactId>qits-toggles-golden-masters</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>

@@ -4,6 +4,7 @@ import eu.wohlben.qits.eventstream.QitsDurableEventListener;
 import eu.wohlben.qits.eventstream.control.CanonicalJson;
 import eu.wohlben.qits.eventstream.control.EventFrame;
 import eu.wohlben.qits.deployments.deployments.control.DeployHold;
+import eu.wohlben.qits.deployments.deployments.control.DeploymentsGoToggle;
 import eu.wohlben.qits.deployments.deployments.control.PackageNames;
 import eu.wohlben.qits.deployments.deployments.control.ReleaseAnnouncements;
 import eu.wohlben.qits.deployments.deployments.control.ReleaseTips;
@@ -185,6 +186,8 @@ public class PdSoftwareReleaseSubscriber implements QitsDurableEventListener {
 
   @Inject ReleaseTips tips;
 
+  @Inject DeploymentsGoToggle goToggle;
+
   @Override
   public String consumerId() {
     return CONSUMER_ID;
@@ -232,6 +235,12 @@ public class PdSoftwareReleaseSubscriber implements QitsDurableEventListener {
 
   @Override
   public void onFrame(EventFrame frame) {
+    if (goToggle != null && goToggle.goActive()) {
+      LOG.debugf(
+          "%s %s skipped by Java subscriber because %s is active",
+          frame.name(), frame.id(), DeploymentsGoToggle.SLUG);
+      return;
+    }
     SoftwareReleasePayload release = decode(frame);
     if (release == null) {
       // Warned in decode. Returning settles the event: a payload that will not parse now will not

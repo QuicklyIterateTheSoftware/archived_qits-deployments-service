@@ -125,6 +125,13 @@ public class BootResourceRegistration {
     if (LaunchMode.current() == LaunchMode.TEST) {
       return;
     }
+    Optional<String> runningApp = value("QITS_APPLICATION");
+    if (runningApp.isPresent() && !APPLICATION.equals(runningApp.get())) {
+      LOG.infof(
+          "Skipping BootResourceRegistration: running as %s rather than %s",
+          runningApp.get(), APPLICATION);
+      return;
+    }
     String environmentName = environmentName();
     for (String resourceName : RESOURCES) {
       try {
